@@ -1,4 +1,4 @@
-"""Run a Tine C++ module first as a workspace and then as a registry dependency."""
+"""Build a C++ module first as a workspace and then as a registry dependency."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from test_http import BUCK, Workspace
+from test_http import BUCK, ROOT, Workspace
 
 
 def tree(directory):
@@ -19,7 +19,6 @@ def tree(directory):
     }
 
 
-@unittest.skipUnless(os.getenv("TINE_ROOT"), "set TINE_ROOT to a Tine checkout")
 class CppWorkspace(Workspace):
     def rules(self, name, path, **fields):
         return dict(
@@ -62,9 +61,9 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             files.update(
                 {f"{path}/{k}": v for k, v in tree(self.starter / path).items()}
             )
-        if name == "calc":
+        if name == "calc" and "mtest" in dev_deps:
             files["buck/testing.bzl"] = (self.starter / "buck/testing.bzl").read_text()
-        else:
+        if name == "app":
             files["app/BUCK"] = files["app/BUCK"].replace(
                 "//math:math", "calc//math:math"
             )
@@ -75,34 +74,56 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         files[".buckconfig.d/modules.lock"] = self.resolve()
         return files
 
+    @unittest.skipUnless(
+        os.getenv("BUCKMOD_SOURCES"),
+        "set BUCKMOD_SOURCES to the package checkout directory",
+    )
     def test_consumer(self):
-        tine = Path(os.environ["TINE_ROOT"]).resolve()
-        self.starter = tine / "starter/common"
+        packages = Path(os.environ["BUCKMOD_SOURCES"]).resolve()
+        self.starter = packages / "buckmod-registry/examples/cpp"
+        self.consume(packages)
+
+    @unittest.skipUnless(
+        os.getenv("TINE_ROOT"), "set TINE_ROOT for the frozen starter fixture"
+    )
+    def test_inline_tests(self):
+        self.starter = Path(os.environ["TINE_ROOT"]).resolve() / "starter/common"
+        self.consume(
+            Path(os.environ.get("BUCKMOD_SOURCES", ROOT.parent)).resolve(), inline=True
+        )
+
+    def consume(self, packages, *, inline=False):
         resolver = self.resolver()
         rules = {"rules_cppm": "0.8.0"}
         index = {
-            "rules_cppm@0.8.0": self.rules("rules", self.starter / "buck/rules_cppm"),
+            "rules_cppm@0.8.0": self.rules("rules", packages / "rules_cppm/rules"),
             "rules_cpp_toolchain@1": self.rules(
                 "compiler",
-                self.starter / "buck/rules_cpp_toolchain",
+                packages / "rules_cpp_toolchain/rules",
                 deps=rules,
                 toolchain="cxx",
             ),
             "cpp_devtools@1": self.rules(
-                "checks", tine / "internal/bucktools/bxl", dev_only=True, deps=rules
+                "checks", packages / "cpp_devtools/bxl", dev_only=True, deps=rules
             ),
-            "mtest@1": self.rules("unit", self.starter / "vendor/mtest", deps=rules),
-            "gtest@1": self.rules("google", self.starter / "vendor/gtest"),
         }
+        dev_deps = {}
+        if inline:
+            index["mtest@1"] = self.rules(
+                "unit", self.starter / "vendor/mtest", deps=rules
+            )
+            index["gtest@1"] = self.rules("google", self.starter / "vendor/gtest")
+            dev_deps = {"mtest": "1", "gtest": "1"}
         consumer = self.root
         self.root = consumer.parent / "standalone"
         self.root.mkdir()
         try:
-            files = self.project(
-                resolver, index, "calc", "gcc", rules, {"mtest": "1", "gtest": "1"}
-            )
-            self.buck("test", "//math:unit")
-            self.assertIn("root//math:integration", self.buck("targets", "//math:"))
+            files = self.project(resolver, index, "calc", "gcc", rules, dev_deps)
+            if inline:
+                self.buck("test", "//math:unit")
+                self.assertIn("root//math:integration", self.buck("targets", "//math:"))
+            else:
+                self.buck("build", "//math:math")
         finally:
             self.kill()
             self.root = consumer
@@ -147,7 +168,7 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         self.assertIn("clang", str(impl))
         if release:
             self.assertIn("cxx_compiler", str(impl))
-        if os.getenv("TINE_BIN"):
+        if inline and os.getenv("TINE_BIN"):
             subprocess.run(
                 [os.environ["TINE_BIN"], "compdb", "//app:app", "--source-only"],
                 cwd=self.root,

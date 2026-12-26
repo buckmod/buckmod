@@ -52,12 +52,12 @@ Use `deps` for a local `rules_cppm` or `dev_deps` for a local
 workspace name distinct from the package under test so it cannot depend
 on itself.
 
-For the [Tine](https://github.com/zhscn/tine) layout, package the contents
-of `starter/common/buck/rules_cpp_toolchain` and
-`starter/common/buck/rules_cppm` as the two rule cells. The developer tools
-live in `internal/bucktools/bxl`. Keep `buck/config`, `buck/toolchains`,
-`buck/platforms`, `PACKAGE`, compiler settings and the platform detector
-in the application. Use the [Buckmod launcher](../buck2) for HTTP cells
+The registry publishes three independent cell roots. They are
+`rules_cpp_toolchain/rules/`, `rules_cppm/rules/` and `cpp_devtools/bxl/`
+in sibling checkouts. The application owns `buck/config`, `buck/toolchains`,
+optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
+detector. See `examples/cpp` in `buckmod-registry` for a complete workspace.
+Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 A workspace using the test example declares `mtest` and `gtest` in
 `dev_deps` and publishes their own records. The mtest record needs
@@ -224,13 +224,20 @@ loads out of library packages, including the files loaded transitively by
 `PACKAGE`. Query the published library labels directly. Development-only
 packages elsewhere in its tree can require standalone bindings.
 
-Run the integration test with a Tine checkout and local Clang and GCC
-toolchains. The test uses a loopback registry and a fresh consumer checkout.
-Set `TINE_BIN` to an absolute executable path to exercise the CLI overlay.
+Run the integration test with the three package checkouts, the registry
+checkout and local Clang and GCC toolchains. It publishes the working
+trees to a loopback server, builds a standalone library with GCC and
+imports it into a separate Clang workspace.
 
 ```sh
-TINE_ROOT=../tine python3 tests/test_cpp.py
+BUCKMOD_SOURCES=.. python3 tests/test_cpp.py CppWorkspace.test_consumer
 ```
+
+For additional coverage of inline test isolation, set `TINE_ROOT` to a
+frozen Tine checkout and run `CppWorkspace.test_inline_tests`. That test
+uses the starter's application and test sources with the same independent
+rule cells. Set `TINE_BIN` to an absolute executable path to check the
+optional CLI overlay.
 
 On Linux, set `BUCKMOD_CLANG_INDEX` to the single-release `compiler.json`
 from the publisher to exercise the pinned Clang download in the consumer.
