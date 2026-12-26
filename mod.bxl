@@ -2,7 +2,7 @@
 
 load("@registry//:index.json", index = "value")
 load("@root//:MODULE.bzl", "manifest")
-load("//internal:lock.bzl", "mismatch", "render", "sections")
+load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", _resolve = "resolve")
 
 def _graph():
@@ -16,15 +16,41 @@ def _graph():
 _GRAPH = _graph()
 _NODES = _GRAPH.nodes
 _CONFIG = sections(manifest, _GRAPH)
-_MISMATCH = mismatch(_CONFIG)
+_MISMATCH = config_mismatch(_CONFIG)
+_LOCK = "root//.buckconfig.d/modules.lock"
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with :resolve."
 
 def _lock_impl(ctx):
     ctx.output.print(render(_CONFIG))
 
+def _verify_impl(bxl_ctx, lock, checked):
+    error = file_mismatch(_CONFIG, lock.read_string())
+    if error:
+        fail(error + ". " + _REPAIR)
+    bxl_ctx.bxl_actions().actions.write(checked, "ok\n")
+    return []
+
+_verify = bxl.dynamic_actions(
+    impl = _verify_impl,
+    attrs = {
+        "lock": dynattrs.artifact_value(),
+        "checked": dynattrs.output(),
+    },
+)
+
 def _check_impl(ctx):
-    if _MISMATCH:
-        fail("{}. Regenerate .buckconfig.d/modules.lock with :resolve.".format(_MISMATCH))
-    ctx.output.print("Module lock matches the selected graph")
+    if not ctx.fs.exists(_LOCK):
+        fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
+    error = _MISMATCH or cell_mismatch(_CONFIG, ctx.audit().cell(), ctx.root())
+    if error:
+        fail("{}. {} Check for conflicting Buck2 configuration overrides.".format(error, _REPAIR))
+
+    # Read the file as a tracked input even when a configuration layer masks its contents.
+    lock = ctx.fs.source(_LOCK)
+    actions = ctx.bxl_actions().actions
+    checked = actions.declare_output("checked")
+    actions.dynamic_output_new(_verify(lock = lock, checked = checked.as_output()))
+    ctx.output.stream("Module lock matches the selected graph", wait_on = [ctx.output.ensure(checked)])
 
 def _edges(names):
     return ", ".join([n + "@" + _NODES[n].version for n in sorted(names)])

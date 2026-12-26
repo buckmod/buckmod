@@ -59,9 +59,10 @@ optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
 detector. See `examples/cpp` in `buckmod-registry` for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
-A workspace using the test example declares `mtest` and `gtest` in
-`dev_deps` and publishes their own records. The mtest record needs
-`rules_cppm`. Both use Prelude and the workspace toolchains.
+The [inline test fixture](../tests/fixtures/inline/library.bzl) adds
+`mtest` to the library's development dependencies. Its private registry
+record imports `rules_cppm`, Prelude and the workspace toolchains.
+The public API test runs a separate importer through Prelude's `sh_test`.
 
 `buck/toolchains/BUCK` instantiates the selected implementation once.
 
@@ -140,7 +141,7 @@ manifest = module(
 )
 ```
 
-Use pins present in the selected registry snapshot. Keep the starter's
+Use pins present in the selected registry snapshot. Keep the workspace's
 local `TARGETS` empty and set the compiler family to Clang. The lock
 contains one host compiler, matching runtime sources and an ordered
 profile list. Multiple profiles can share a download. The extension
@@ -214,7 +215,7 @@ when an action first needs them.
 | `rules_cpp_toolchain` | One registration for the C++ role | Uses the consumer's toolchain labels |
 | `rules_cppm` | Ordinary rule dependency | Declare it for each cell that loads it |
 | `cpp_devtools` | Optional root development dependency | No inherited tool or BXL imports |
-| `mtest`, `gtest` | Development dependencies of the test owner | The root guard omits test labels, macros and targets |
+| Test frameworks such as `mtest` | Development dependencies of the test owner | The root guard omits test labels, macros and targets |
 | Extensions | Root registers callbacks and imports outputs | Published tags contribute inputs. Only `use_repo` imports outputs |
 | `PACKAGE` and configuration | Root chooses presets and SDKs | Buck2 still evaluates package code. Use `read_root_config` for shared settings |
 
@@ -224,20 +225,25 @@ loads out of library packages, including the files loaded transitively by
 `PACKAGE`. Query the published library labels directly. Development-only
 packages elsewhere in its tree can require standalone bindings.
 
-Run the integration test with the three package checkouts, the registry
-checkout and local Clang and GCC toolchains. It publishes the working
-trees to a loopback server, builds a standalone library with GCC and
-imports it into a separate Clang workspace.
+## Test an independent library
+
+Set `BUCKMOD_SOURCES` to the parent directory of the three package
+checkouts and `buckmod-registry`. The test serves the working trees over
+loopback, builds a standalone library with GCC and imports it into a
+Clang application. It checks the full and source-only compilation
+databases through `cpp_devtools`.
 
 ```sh
 BUCKMOD_SOURCES=.. python3 tests/test_cpp.py CppWorkspace.test_consumer
+BUCKMOD_SOURCES=.. BUCKMOD_MTEST=/path/to/mtest python3 tests/test_cpp.py
 ```
 
-For additional coverage of inline test isolation, set `TINE_ROOT` to a
-frozen Tine checkout and run `CppWorkspace.test_inline_tests`. That test
-uses the starter's application and test sources with the same independent
-rule cells. Set `TINE_BIN` to an absolute executable path to check the
-optional CLI overlay.
+The second command adds the inline test scenario. The fixture packages
+`TARGETS` as `BUCK` with `include/` and `src/` from the independent mtest
+checkout. In the library's root cell, Debug builds a private unit runner
+and an external API test. Release runs the API test. The consuming
+workspace imports the same library files and builds only the library,
+with no test flag or mtest download.
 
 On Linux, set `BUCKMOD_CLANG_INDEX` to the single-release `compiler.json`
 from the publisher to exercise the pinned Clang download in the consumer.

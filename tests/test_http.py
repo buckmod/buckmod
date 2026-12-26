@@ -190,14 +190,19 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         (self.root / "BUCK").write_text(
             'filegroup(name="app", srcs=["lib//:consumer"])'
         )
+        self.requests.clear()
         lock = self.resolve()
         self.assertNotIn("devtools", lock)
         self.assertNotIn(own["sha256"], lock)
         self.assertIn("lib = toolchains\n", lock)
         self.assertIn("toolchains = cxx_rules,prelude,root", lock)
-        self.requests.clear()
+        # Platform resolution may load the root PACKAGE before the first build.
+        self.assertNotIn("/lib.tar.gz", self.requests)
         self.buck("build", "//:app")
-        self.assertCountEqual(self.requests, ["/lib.tar.gz", "/other.tar.gz"])
+        self.assertCountEqual(
+            self.requests,
+            ["/buckmod.tar.gz", "/registry.tar.gz", "/other.tar.gz", "/lib.tar.gz"],
+        )
         for name in ["registry", "buckmod", "cxx_rules", "devtools"]:
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
         self.assertIn(
@@ -213,6 +218,14 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         path.write_text(path.read_text().replace("profiles = []", "profiles = {}"))
         self.buck(
             "bxl", "buckmod//mod.bxl:check", error="[buckmod_toolchain_cxx] profiles"
+        )
+        self.resolve()
+        self.buck(
+            "bxl",
+            "buckmod//mod.bxl:check",
+            "-c",
+            'buckmod_toolchain_cxx.artifacts={"extra":{}}',
+            error="[buckmod_toolchain_cxx] artifacts",
         )
 
     def test_archive_consumer(self):

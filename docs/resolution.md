@@ -107,6 +107,41 @@ Two paths through a diamond share a configured target when they reach the
 same label and configuration. The same source can be compiled more than
 once for different target platforms or build variants.
 
+## Lock verification
+
+Run `./buck2 bxl buckmod//mod.bxl:check` to check the root workspace.
+Buckmod evaluates the manifest, registry and extension functions to derive
+the same settings as `:resolve`. It checks three views of that selection.
+
+| View | What the check catches |
+| --- | --- |
+| Effective configuration | Missing or changed versions, mappings, strict mode, source pins, toolchain roles, artifacts and ordered SDK profiles. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
+| Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cells `buckmod` and `registry` can use this layout. Keep independent project cells outside it. |
+| Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
+
+The file check uses a Buck2 source artifact and a BXL dynamic action.
+Keep a build file at the project root so Buck2 can assign the lock to a
+package. The default name is `BUCK`. Register an execution platform for
+the action, for example `prelude//platforms:default` in
+`[build] execution_platforms`. Platform resolution can load rules imported
+by the root `PACKAGE`. Application targets and their source archives stay
+lazy. Buck2 verifies archive contents on first use.
+
+The `inputs` field summarizes root declarations, extension versions,
+toolchain revisions and arguments, and resolver and registry pins. Buck2
+tracks loaded Starlark files separately. A change to a local helper can
+alter the resolved graph while `inputs` stays the same. The checker always
+uses the resolved settings and the full file. It never treats a matching
+`inputs` digest as proof that the lock is current.
+
+When the checker reports a section and key, inspect overrides in
+`.buckconfig.local`, `--config-file` and `-c`. A line number identifies
+the first file difference. Regenerate the lock to a temporary file
+outside `.buckconfig.d`, then replace the old file after a successful
+`:resolve`. If malformed configuration prevents Buck2 from starting,
+move the broken lock outside `.buckconfig.d` first. The bootstrap cells
+in the project configuration let `:resolve` run with no lock.
+
 ## Extension example
 
 A library supplies a tag to configure a hook and imports the result it uses.

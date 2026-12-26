@@ -10,6 +10,9 @@ A module is a versioned source tree with a Buck2 build. It can contain many
 packages, targets and languages. The application chooses toolchains, platforms
 and build rules. Each dependency sees the names it imports directly.
 
+For a short guide to updating locks and diagnosing cell visibility, see the
+[Buckmod skill](.agents/skills/buckmod/SKILL.md).
+
 ## Run the example
 
 Install [DotSlash](https://dotslash-cli.com/) and run the checked-in
@@ -89,7 +92,13 @@ strip_prefix = registry-1
 buckmod = root,registry
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 toolchains = prelude,root
+
+[build]
+execution_platforms = prelude//platforms:default
 ```
+
+The lock check needs a Buck2 execution platform. Keep the project's
+existing registration if it already has one.
 
 Keep the resolver and Prelude mappings in the project. Buckmod generates
 the root and package mappings. With [registered toolchains](docs/toolchains.md)
@@ -127,10 +136,13 @@ Buckmod or the registry.
 
 Generate the lock once and after changing dependencies. Buck2 reads
 configuration before running BXL. Keep the temporary output outside
-`.buckconfig.d` until the resolver exits successfully.
+`.buckconfig.d` until the resolver exits successfully. The file check
+uses the root package to track the lock. An empty root `BUCK` file
+is sufficient with the default build file name.
 
 ```sh
 mkdir -p .buckconfig.d
+test -f BUCK || touch BUCK
 ./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
     mv modules.lock.tmp .buckconfig.d/modules.lock
 ./buck2 bxl buckmod//mod.bxl:check
@@ -138,7 +150,7 @@ mkdir -p .buckconfig.d
 ```
 
 Use an exported label such as `calc//math:math` in a normal `deps` attribute.
-Commit the declaration, configuration, any root `PACKAGE` and
+Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 `.buckconfig.d/modules.lock` together.
 
 ## Inspect and verify
@@ -146,16 +158,21 @@ Commit the declaration, configuration, any root `PACKAGE` and
 | Command suffix for `buck2 bxl buckmod//mod.bxl` | Result |
 | --- | --- |
 | `:resolve` | Print a complete replacement lock to stdout. |
-| `:check` | Compare the resolved graph with effective Buck2 settings, including mappings and pins. |
+| `:check` | Verify the complete lock file, effective settings and registered cells. |
 | `:graph` | Show versions and direct edges, including imported extension outputs. |
 | `:explain -- --name calc` | Show the source, visibility mapping and incoming requests. |
 
-Run `:check` in CI before building. It recomputes the graph and checks
-the effective configuration, including toolchain roles, artifact digests
-and ordered SDK profiles. Ordinary builds use the committed lock even
-when a developer has edited `MODULE.bzl`. Use `:resolve` to repair stale
-settings. To catch additional lines in the generated file, also compare
-`:resolve` output with the committed lock using `cmp`.
+Run `:check` in CI before building, with the same configuration overrides
+as the build. It recomputes the graph and compares the entire file with
+`:resolve` output, including the final newline. It also checks the values
+Buck2 will use after merging configuration layers. Keep local preferences
+in `.buckconfig.local`. Ordinary builds keep using the committed lock
+until you replace it.
+
+When removing a dependency, replace the lock in full. Passing the new
+file through `--config-file` can leave old cells registered because Buck2
+merges settings by key. See [lock verification](docs/resolution.md#lock-verification)
+for diagnostics and recovery.
 
 See [resolution and extensions](docs/resolution.md) for source formats,
 aliases, extension imports and local development. See

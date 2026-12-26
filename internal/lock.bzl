@@ -1,6 +1,7 @@
 """The lock is a native .buckconfig.d fragment read by the next Buck2 command."""
 
 FORMAT = "3"
+_MOUNT = ".buckmod/"
 
 def _mapping(aliases):
     return ",".join([local if local == aliases[local] else local + "=" + aliases[local] for local in sorted(aliases)])
@@ -17,7 +18,7 @@ def sections(manifest, graph):
             "modules": ",".join(names) or "-",
         },
         "buckmod_versions": {n: nodes[n].version for n in names},
-        "cells": {n: nodes[n].path or ".buckmod/" + n for n in names},
+        "cells": {n: nodes[n].path or _MOUNT + n for n in names},
     }
     result["cell_mappings"] = {"root": _mapping(graph.root)} | {n: _mapping(nodes[n].aliases) for n in names}
     if graph.toolchains:
@@ -53,7 +54,30 @@ def render(config):
                 lines.append(key + " =" + (" " + value if value else ""))
     return "\n".join(lines)
 
-def mismatch(config):
+def file_mismatch(config, contents):
+    """Include the newline added by ctx.output.print in the generated file."""
+    expected = render(config) + "\n"
+    if contents == expected:
+        return None
+    line = 1
+    for want, actual in zip(expected.split("\n"), contents.split("\n")):
+        if want != actual:
+            break
+        line += 1
+    return ".buckconfig.d/modules.lock differs from :resolve at line {}".format(line)
+
+def cell_mismatch(config, cells, root):
+    """Check the canonical cell table, including mounts left by configuration overlays."""
+    prefix = root.rstrip("/") + "/"
+    for name, path in config["cells"].items():
+        if cells.get(name) != prefix + path:
+            return "Missing or conflicting cell " + name
+    for name, path in cells.items():
+        if name not in config["cells"] and name not in ["buckmod", "registry"] and path == prefix + _MOUNT + name:
+            return "Unexpected Buckmod cell " + name
+    return None
+
+def config_mismatch(config):
     """Inspect effective Buck settings during file loading, including local overrides."""
     for section, fields in config.items():
         for key, value in fields.items():

@@ -4,11 +4,10 @@ import json
 import os
 import platform
 import shutil
-import subprocess
 import unittest
 from pathlib import Path
 
-from test_http import BUCK, ROOT, Workspace
+from test_http import ROOT, Workspace
 
 
 def tree(directory):
@@ -19,7 +18,16 @@ def tree(directory):
     }
 
 
+@unittest.skipUnless(
+    os.getenv("BUCKMOD_SOURCES"),
+    "set BUCKMOD_SOURCES to the package checkout directory",
+)
 class CppWorkspace(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.packages = Path(os.environ["BUCKMOD_SOURCES"]).resolve()
+        self.example = self.packages / "buckmod-registry/examples/cpp"
+
     def rules(self, name, path, **fields):
         return dict(
             self.archive(name, tree(path)), platform=["prelude", "toolchains"], **fields
@@ -36,14 +44,15 @@ class CppWorkspace(Workspace):
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
         files = {
+            "BUCK": (self.example / "BUCK").read_text(),
             ".buckconfig": config + f"[rules_cppm]\ncompiler = {compiler}\n",
             "MODULE.bzl": f'''load("@buckmod//:defs.bzl", "module", "toolchain")
 manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
                   toolchains=[toolchain("rules_cpp_toolchain", "1")])
 ''',
-            "PACKAGE": (self.starter / "PACKAGE").read_text(),
-            ".clang-tidy": (self.starter / ".clang-tidy").read_text(),
-            ".clang-format": (self.starter / ".clang-format").read_text(),
+            "PACKAGE": (self.example / "PACKAGE").read_text(),
+            ".clang-tidy": (self.example / ".clang-tidy").read_text(),
+            ".clang-format": (self.example / ".clang-format").read_text(),
         }
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
@@ -54,15 +63,16 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
 '''
         for path in [
             "buck/config",
-            "buck/platforms",
             "buck/toolchains",
             "math" if name == "calc" else "app",
         ]:
             files.update(
-                {f"{path}/{k}": v for k, v in tree(self.starter / path).items()}
+                {f"{path}/{k}": v for k, v in tree(self.example / path).items()}
             )
         if name == "calc" and "mtest" in dev_deps:
-            files["buck/testing.bzl"] = (self.starter / "buck/testing.bzl").read_text()
+            fixture = ROOT / "tests/fixtures/inline"
+            files.update({"math/" + k: v for k, v in tree(fixture).items()})
+            files["math/test.cc"] = (self.example / "app/main.cc").read_text()
         if name == "app":
             files["app/BUCK"] = files["app/BUCK"].replace(
                 "//math:math", "calc//math:math"
@@ -74,25 +84,17 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         files[".buckconfig.d/modules.lock"] = self.resolve()
         return files
 
-    @unittest.skipUnless(
-        os.getenv("BUCKMOD_SOURCES"),
-        "set BUCKMOD_SOURCES to the package checkout directory",
-    )
     def test_consumer(self):
-        packages = Path(os.environ["BUCKMOD_SOURCES"]).resolve()
-        self.starter = packages / "buckmod-registry/examples/cpp"
-        self.consume(packages)
+        self.consume()
 
     @unittest.skipUnless(
-        os.getenv("TINE_ROOT"), "set TINE_ROOT for the frozen starter fixture"
+        os.getenv("BUCKMOD_MTEST"), "set BUCKMOD_MTEST to the mtest checkout"
     )
     def test_inline_tests(self):
-        self.starter = Path(os.environ["TINE_ROOT"]).resolve() / "starter/common"
-        self.consume(
-            Path(os.environ.get("BUCKMOD_SOURCES", ROOT.parent)).resolve(), inline=True
-        )
+        self.consume(Path(os.environ["BUCKMOD_MTEST"]).resolve())
 
-    def consume(self, packages, *, inline=False):
+    def consume(self, mtest=None):
+        packages = self.packages
         resolver = self.resolver()
         rules = {"rules_cppm": "0.8.0"}
         index = {
@@ -108,20 +110,31 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             ),
         }
         dev_deps = {}
-        if inline:
-            index["mtest@1"] = self.rules(
-                "unit", self.starter / "vendor/mtest", deps=rules
+        if mtest:
+            sources = {"BUCK": (mtest / "TARGETS").read_text()}
+            for directory in ("src", "include"):
+                sources.update(
+                    {f"{directory}/{k}": v for k, v in tree(mtest / directory).items()}
+                )
+            index["mtest@1"] = dict(
+                self.archive("unit", sources),
+                platform=["prelude", "toolchains"],
+                deps=rules,
+                dev_only=True,
             )
-            index["gtest@1"] = self.rules("google", self.starter / "vendor/gtest")
-            dev_deps = {"mtest": "1", "gtest": "1"}
+            dev_deps = {"mtest": "1"}
         consumer = self.root
         self.root = consumer.parent / "standalone"
         self.root.mkdir()
         try:
             files = self.project(resolver, index, "calc", "gcc", rules, dev_deps)
-            if inline:
-                self.buck("test", "//math:unit")
-                self.assertIn("root//math:integration", self.buck("targets", "//math:"))
+            if mtest:
+                self.buck("test", "//math:unit", "//math:integration", "-m", "debug")
+                self.assertIn(
+                    "multiply opposite signs",
+                    self.buck("run", "//math:unit", "--", "--list"),
+                )
+                self.buck("test", "//math:integration", "-m", "release")
             else:
                 self.buck("build", "//math:math")
         finally:
@@ -168,16 +181,19 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         self.assertIn("clang", str(impl))
         if release:
             self.assertIn("cxx_compiler", str(impl))
-        if inline and os.getenv("TINE_BIN"):
-            subprocess.run(
-                [os.environ["TINE_BIN"], "compdb", "//app:app", "--source-only"],
-                cwd=self.root,
-                env={**os.environ, "BUCK2": str(BUCK)},
-                check=True,
-                timeout=60,
-            )
+        raw = self.buck(
+            "bxl", "cpp_devtools//ide.bxl:compdb", *args, "--source-only", "true"
+        )
+        sources = json.loads((self.root / json.loads(raw)["path"]).read_text())
+        # The selected compiler may also supply standard library module sources.
+        full = {row["file"] for row in entries}
+        self.assertTrue(
+            {"main.cc", "math.cppm", "square.cc"} <= {Path(f).name for f in full}
+        )
+        self.assertLessEqual(full, {row["file"] for row in sources})
+        for row in sources:
+            self.assertNotIn("-fmodule-file=", str(row["arguments"]))
         self.assertNotIn("/unit.tar.gz", self.requests)
-        self.assertNotIn("/google.tar.gz", self.requests)
 
 
 if __name__ == "__main__":
