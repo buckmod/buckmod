@@ -1,0 +1,65 @@
+"""Workspace commands. Only this entry point needs the registry."""
+
+load("@registry//:index.json", index = "value")
+load("@root//:MODULE.bzl", "manifest")
+load("//internal:lock.bzl", "mismatch", "render", "sections")
+load("//internal:resolve.bzl", _resolve = "resolve")
+
+def _graph():
+    graph = _resolve(manifest, index)
+    if type(graph) == "string":
+        fail(graph)
+    return graph
+
+# Buck only exposes read_root_config during loading. Keep the mismatch as data
+# so that resolve can repair a stale lock, including a missing first lock.
+_GRAPH = _graph()
+_NODES = _GRAPH.nodes
+_CONFIG = sections(manifest, _GRAPH)
+_MISMATCH = mismatch(_CONFIG)
+
+def _lock_impl(ctx):
+    ctx.output.print(render(_CONFIG))
+
+def _check_impl(ctx):
+    if _MISMATCH:
+        fail("{}. Regenerate .buckconfig.d/modules.lock with :resolve.".format(_MISMATCH))
+    ctx.output.print("Module lock matches the selected graph")
+
+def _edges(names):
+    return ", ".join([n + "@" + _NODES[n].version for n in sorted(names)])
+
+def _graph_impl(ctx):
+    ctx.output.print(manifest.name + " -> " + _edges([name for name in _GRAPH.root.values() if name in _NODES]))
+    for role, registration in _GRAPH.toolchains.items():
+        ctx.output.print("toolchain " + role + " -> " + _edges([registration["module"]]))
+    for name, node in _NODES.items():
+        ctx.output.print(name + "@" + node.version + (" -> " + _edges(node.deps) if node.deps else ""))
+
+def _explain_impl(ctx):
+    name = ctx.cli_args.name
+    if name not in _NODES:
+        fail("Unknown module: " + name)
+    node = _NODES[name]
+    ctx.output.print(name + "@" + node.version + (" (override)" if name in manifest.overrides else ""))
+    if node.entry.get("toolchain"):
+        role = node.entry["toolchain"]
+        ctx.output.print("root toolchain: " + role)
+        row = _GRAPH.toolchains[role]
+        ctx.output.print("profiles: " + row["profiles"])
+        for key, pin in json.decode(row["artifacts"]).items():
+            ctx.output.print("{}: {}#{} sha256 {}".format(key, pin["package"], pin["target"], pin["sha256"]))
+    if node.path:
+        ctx.output.print("local " + node.path)
+    elif "url" in node.entry:
+        ctx.output.print(node.entry["url"] + " sha256 " + node.entry["sha256"])
+    else:
+        ctx.output.print(node.entry["git"] + " at " + node.entry["commit"])
+    ctx.output.print("visible cells: " + (_CONFIG["cell_mappings"][name] or "(self only)"))
+    for owner, version in node.requests:
+        ctx.output.print(owner + " requires " + name + "@" + version)
+
+resolve = bxl_main(impl = _lock_impl, cli_args = {})
+check = bxl_main(impl = _check_impl, cli_args = {})
+graph = bxl_main(impl = _graph_impl, cli_args = {})
+explain = bxl_main(impl = _explain_impl, cli_args = {"name": cli_args.string()})

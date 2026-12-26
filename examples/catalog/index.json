@@ -1,0 +1,6 @@
+{
+  "left@1": {"deps": {"common": "1"}},
+  "right@1": {"deps": {"common": "1"}},
+  "common@1": {"dev_deps": {"test_framework": "1"}, "tags": {"testing": "inline"}, "use_repo": {"testing": ["project_tests"]}},
+  "project_tests@1": {}
+}
