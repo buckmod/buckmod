@@ -178,3 +178,18 @@ See [resolution and extensions](docs/resolution.md) for source formats,
 aliases, extension imports and local development. See
 [workspace toolchains](docs/toolchains.md) for the C++ example, SDK
 publication and the responsibilities of each cell.
+
+### Working-tree integration
+
+[Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
+sample lock and archive cells. To run the same integration suite locally,
+place the four sibling checkouts listed in the workflow under one directory,
+using `buckmod-registry` for the registry checkout. Set `BUCKMOD_SOURCES`
+to that directory and run `python3 -m unittest discover -s tests -v`.
+The standalone library uses GCC. The consuming application chooses Clang.
+The loopback registry builds archives from the checked-out rule trees.
+
+The small [unit fixture](tests/fixtures/unit) exposes the single test case
+needed to check development-only edges and flags. Set `BUCKMOD_MTEST` to
+a local mtest checkout to run that case with the full runner. The registry
+repository separately tests published snapshots at their recorded revisions.

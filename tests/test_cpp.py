@@ -87,11 +87,9 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
     def test_consumer(self):
         self.consume()
 
-    @unittest.skipUnless(
-        os.getenv("BUCKMOD_MTEST"), "set BUCKMOD_MTEST to the mtest checkout"
-    )
     def test_inline_tests(self):
-        self.consume(Path(os.environ["BUCKMOD_MTEST"]).resolve())
+        fixture = os.getenv("BUCKMOD_MTEST", ROOT / "tests/fixtures/unit")
+        self.consume(Path(fixture).resolve())
 
     def consume(self, mtest=None):
         packages = self.packages
