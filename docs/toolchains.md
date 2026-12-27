@@ -131,7 +131,7 @@ manifest = module(
         rules = "1",
         host = host,
         compiler = "clang@23.1.8-1",
-        runtime = "libcxx@23.1.8-2",
+        runtime = "libcxx@23.1.8-1",
         targets = {
             "native": sdk(host, "el7@2026.12.1-1"),
             "arm": sdk("aarch64-unknown-linux-gnu", "el8@2026.12.1-1", linkage = "shared"),
@@ -193,7 +193,7 @@ fragment of `index.json`.
 ```sh
 python3 tools/clangup_index.py \
     releases/clang/23.1.8-1/release.json \
-    releases/libcxx/23.1.8-2/release.json \
+    releases/libcxx/23.1.8-1/release.json \
     releases/el7/2026.12.1-1/release.json \
     releases/el8/2026.12.1-1/release.json > sdk.json
 ```
