@@ -2,7 +2,7 @@
 
 import subprocess
 
-from test_http import Workspace
+from test_http import NATIVE, Workspace
 
 
 def module(name, **fields):
@@ -37,9 +37,29 @@ class Sources(Workspace):
         self.project()
         lib = self.root / "libs/local"
         lib.mkdir(parents=True)
-        (lib / "MODULE.bzl").write_text(module("lib"))
+        (lib / "MODULE.bzl").write_text(module("lib", dev_deps={"private_cli": "1"}))
         self.declare({"lib": "1"}, {"lib": 'local_path_override("libs/local")'})
+        if NATIVE:
+            (lib / ".buckconfig").write_text(
+                "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
+                "dev.private = private_cli//never.bxl:bad\n"
+            )
+            self.assertIn("resolve", self.buck("mod", "--help"))
+            self.assertNotIn("dev ", self.buck("--help"))
+            self.assertEqual(self.requests, [])
         self.run_mod("resolve")
+        if NATIVE:
+            self.assertEqual(self.requests, ["/buckmod.tar.gz"])
+            self.assertNotIn("private_cli", self.lock.read_text())
+            self.buck("dev", "private", error="unrecognized subcommand")
+            before = self.lock.stat().st_ino
+            files = list((self.root / ".buck2-commands").iterdir())
+            self.run_mod("resolve")
+            self.assertEqual(self.lock.stat().st_ino, before)
+            self.assertEqual(list((self.root / ".buck2-commands").iterdir()), files)
+            details = self.run_mod("explain", "lib")
+            self.assertIn("lib@local", details)
+            self.assertEqual(details, self.run_mod("explain", "--name", "lib"))
         self.assertIn("lib = libs/local", self.lock.read_text())
         self.run_mod("check")
         override = self.root / ".buckconfig.local"

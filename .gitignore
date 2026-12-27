@@ -1,3 +1,4 @@
 /buck-out/
 /.buckconfig.local
 /modules.lock.tmp
+/.buck2-commands/

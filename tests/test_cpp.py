@@ -7,7 +7,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from test_http import ROOT, Workspace
+from test_http import NATIVE, ROOT, Workspace
 
 
 def tree(directory):
@@ -37,6 +37,11 @@ class CppWorkspace(Workspace):
         self, resolver, index, name, compiler, deps, dev_deps, release=None, source=None
     ):
         config = self.config(resolver, index, name + "-index")
+        if NATIVE:
+            config += (
+                "[commands]\ncpp.compdb = cpp_devtools//ide.bxl:compdb\n"
+                "cpp.check = cpp_devtools//check.bxl:all\n"
+            )
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
             for cell in ("", "prelude", "rules_cppm", "toolchains")
@@ -86,9 +91,14 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        if source:
+        if source or NATIVE:
+            if source and NATIVE:
+                self.buck("cpp", "compdb", "--help", error="unknown cell alias")
             self.run_mod("resolve")
             self.run_mod("check")
+            files[".buckconfig.d/modules.lock"] = (
+                self.root / ".buckconfig.d/modules.lock"
+            ).read_text()
         else:
             files[".buckconfig.d/modules.lock"] = self.resolve()
         return files
@@ -183,11 +193,19 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             self.requests, ["/calc.tar.gz", "/compiler.tar.gz", "/rules.tar.gz"]
         )
         args = ("--", "--target", "root//app:app")
-        reports = self.buck("bxl", "cpp_devtools//check.bxl:all", *args)
+        if NATIVE:
+            self.assertNotIn("/checks.tar.gz", self.requests)
+            self.buck("cpp", "compdb", "--help")
+            self.assertIn("/checks.tar.gz", self.requests)
+            reports = self.buck("cpp", "check", *args[1:])
+        else:
+            reports = self.buck("bxl", "cpp_devtools//check.bxl:all", *args)
         for rel in json.loads(reports).values():
             data = json.loads((self.root / rel).read_text())["data"]
             self.assertEqual(data["status"], "success", data["message"])
         db = self.buck("bxl", "cpp_devtools//ide.bxl:compdb", *args)
+        if NATIVE:
+            self.assertEqual(db, self.buck("cpp", "compdb", *args[1:]))
         entries = json.loads((self.root / json.loads(db)["path"]).read_text())
         impl = next(e for e in entries if e["file"].endswith("square.cc"))
         self.assertNotIn("ENABLE_TEST", str(impl))
@@ -206,6 +224,14 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         self.assertLessEqual(full, {row["file"] for row in sources})
         for row in sources:
             self.assertNotIn("-fmodule-file=", str(row["arguments"]))
+        if NATIVE and direct:
+            for mode in ("debug", "release"):
+                result = self.buck(
+                    "cpp", "compdb", "-m", mode, *args[1:], "--source-only", "true"
+                )
+                rows = json.loads((self.root / json.loads(result)["path"]).read_text())
+                row = next(r for r in rows if r["file"].endswith("square.cc"))
+                self.assertEqual("-DNDEBUG" in str(row["arguments"]), mode == "release")
         self.assertNotIn("/unit.tar.gz", self.requests)
 
 

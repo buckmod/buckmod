@@ -249,7 +249,7 @@ The actual rule call stays in the library's BUCK file.
 Buck2 fixes the cell map before BXL executes, and Starlark resolves
 `load()` before calling a macro. Keep all extension imports in the
 bootstrap environment. Use an explicit lock update when adding a cell.
-The launcher first asks BXL for a temporary cell table. Buck2 fetches
+The client first asks BXL for a temporary cell table. Buck2 fetches
 reachable source overrides as the resolver reads their manifests.
 Registry-backed packages keep their metadata in the index and can defer
 source downloads until the build. The checker captures the build's cell
@@ -261,9 +261,26 @@ manifest requests together using temporary `PACKAGE` files and
 across cell boundaries. Those settings can import toolchains that the
 first lock has yet to register. In workspaces with a root package file,
 BXL therefore emits ordinary Starlark loads for each newly reached batch
-of source modules. The launcher repeats the BXL command for each further
-batch. Both paths use the same graph traversal, validation and lock
-format. The temporary cells disappear when the command exits.
+of source modules. Each additional batch needs a new BXL request. Both
+paths use the same graph traversal, validation and lock format. The
+temporary cells disappear when the command exits.
+
+With [workspace commands](../README.md#workspace-commands), the client
+runs these requests over one connection under a single build ID. It
+selects the command from the root configuration before loading provider
+code. For example, a library may register its own `mod.resolve` and a
+command from a private development tool. When an application consumes
+that library, only the application's registrations apply. Resolving the
+library's public dependencies never requires that private tool.
+
+The client stores generated Starlark and configuration inputs under
+`.buck2-commands/<digest>/`. Buck2 must be able to read them as sources.
+Ignore the directory in Git and keep it visible to Buck2. Repeating a
+query reuses matching files. Old snapshots can be removed when no command
+is running. Only `mod.resolve` in the example has an output registration.
+The client checks the original lock for concurrent edits before replacing
+it and preserves the file when its contents match. The Python launcher
+uses a temporary directory and separate invocations for the same steps.
 
 One extension can return several version requests. The resolver selects
 them all, but each caller sees only the ones named in its own `use_repo`.

@@ -16,7 +16,7 @@ For a short guide to updating locks and diagnosing cell visibility, see the
 ## Run the example
 
 Install [DotSlash](https://dotslash-cli.com/) and run the checked-in
-`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.1](https://github.com/zhscn/clangup/tree/main/tools/buck2)
+`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.1](https://github.com/buckmod/clangup/tree/main/tools/buck2)
 with HTTP archive cells and strict cell mappings. DotSlash downloads the
 host archive from R2 on first use and verifies its SHA-256 digest.
 Use this launcher for every workspace command so build files and BXL
@@ -56,9 +56,11 @@ Regenerate the sample lock after editing its declaration or registry:
 
 ## Add Buckmod to a project
 
-Copy [`buck2`](buck2) and [`buckmod`](buckmod) to the project root and keep
-both executable. The Buckmod launcher uses the Python 3 standard library
-to run BXL and replace the lock. Only dependency management needs it.
+Pin a compatible [`buck2`](buck2) launcher at the project root. With
+`2026-12-15-clangup.1`, also copy [`buckmod`](buckmod) and keep both files
+executable. The Buckmod launcher uses the Python 3 standard library to run
+BXL and replace the lock. A client with [workspace commands](#workspace-commands)
+can run the same resolver directly as `./buck2 mod`.
 Use `root` as the name of the project cell. Register the resolver and
 any registry before running BXL. Local checkouts can use the paths below
 directly. To bootstrap from HTTP, merge these entries into `.buckconfig` and
@@ -164,7 +166,7 @@ interface through `@toolchains`. Ordinary targets need no imports from
 Buckmod or the registry.
 
 Generate the lock once and after changing dependencies. Buck2 reads
-configuration before running BXL. The launcher stages any discovery cells
+configuration before running BXL. Each entry point stages any discovery cells
 and replaces the lock after successful resolution. The file check
 uses the root package to track the lock. An empty root `BUCK` file
 is sufficient with the default build file name.
@@ -179,6 +181,61 @@ test -f BUCK || touch BUCK
 Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 `.buckconfig.d/modules.lock` together.
 
+## Workspace commands
+
+With the workspace command patch in `2026-12-15-clangup.2`, the root can
+register the resolver directly. Pin a Buckmod cell that exports the
+[command entries](internal/prepare.bxl) in the bootstrap configuration so
+`resolve` works before the first lock exists. Add these sections to the
+root `.buckconfig` and add `/.buck2-commands/` to `.gitignore`.
+
+```ini
+[commands]
+mod.resolve = command buckmod//internal/prepare.bxl:resolve
+mod.check = command buckmod//internal/prepare.bxl:check
+mod.graph = command buckmod//internal/prepare.bxl:graph
+mod.explain = command buckmod//internal/prepare.bxl:explain
+
+[command_outputs]
+mod.resolve = .buckconfig.d/modules.lock
+```
+
+```sh
+./buck2 mod --help
+./buck2 mod resolve
+./buck2 mod check
+./buck2 mod graph
+./buck2 mod explain calc
+```
+
+The root decides which commands to expose. Dependencies can publish the
+same `.buckconfig` they use for development. Their command names, output
+registrations and private development dependencies stay local to their
+own workspaces. To override a command locally, set the same key under
+`[commands]` in the root `.buckconfig.local`. The client accepts lock
+output paths only from root configuration and skips generated `*.lock`
+files when looking up registrations.
+
+For tools needed after resolution, declare the provider in the root
+`dev_deps` and bind its BXL functions in the same `[commands]` section.
+For example, a project using `cpp_devtools` can add
+
+```ini
+cpp.compdb = cpp_devtools//ide.bxl:compdb
+cpp.check = cpp_devtools//check.bxl:all
+```
+
+```sh
+./buck2 cpp compdb -m release --target root//app:app --source-only true
+./buck2 cpp check --target root//app:app
+```
+
+Group help and shell completion use local registrations. A direct BXL
+entry such as `cpp compdb` loads its provider for typed argument help.
+Use `--` to pass a flag that Buck2 would otherwise consume. See the
+[client protocol](https://github.com/buckmod/clangup/tree/main/tools/buck2)
+and [loading boundaries](docs/resolution.md#loading-boundaries).
+
 ## Inspect and verify
 
 | Workspace command | Result |
@@ -188,8 +245,8 @@ Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 | `./buckmod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buckmod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-The launcher uses `./buck2` by default. Set `BUCK2` to select another
-compatible executable. Registry-only projects can also call
+The Python launcher uses `./buck2` by default. Set `BUCK2` to select
+another compatible executable. Registry-only projects can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
 The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
 

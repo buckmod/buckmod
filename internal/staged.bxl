@@ -19,10 +19,16 @@ def _read(ctx):
 
     pending = run(ctx, ctx.cli_args.command, state, read_sources)
     if pending:
-        ctx.output.print("BUCKMOD_LOADS")
-        ctx.output.print(source_loads(list(records) + pending, state["imports"]))
+        text = source_loads(list(records) + pending, state["imports"])
+        if ctx.cli_args.client:
+            ctx.output.print("BUCK2_COMMAND_V1")
+            ctx.output.print_json({"metadata/records.bzl": text})
+        else:
+            ctx.output.print("BUCKMOD_LOADS")
+            ctx.output.print(text)
 
 dispatch = bxl_main(impl = _read, cli_args = {
     "command": cli_args.string(),
+    "client": cli_args.bool(default = False),
     "name": cli_args.string(default = ""),
 })

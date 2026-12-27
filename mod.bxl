@@ -7,7 +7,7 @@ load("//internal:resolve.bzl", _resolve = "resolve")
 
 _ACTIVE = active_config()
 _LOCK = "root//.buckconfig.d/modules.lock"
-_REPAIR = "Regenerate .buckconfig.d/modules.lock with ./buckmod resolve."
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
 
 def _verify_impl(bxl_ctx, expected, lock, checked):
     error = file_mismatch(expected, lock.read_string())

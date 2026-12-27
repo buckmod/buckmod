@@ -8,8 +8,18 @@ description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependenci
 Start at the workspace root. Check `.buckconfig`, `.buckconfig.d/registry`,
 `MODULE.bzl` and `.buckconfig.d/modules.lock`. Use the project launcher.
 HTTP archive cells and strict mappings require a compatible Buck2 binary.
-The resolver's own example uses `//mod.bxl`. In consumers use the executable
-`buckmod` launcher from the same resolver revision. It needs Python 3.
+Check `./buck2 mod --help` and the root `[commands]` registrations. With a
+compatible client and Buckmod cell, use `./buck2 mod resolve`, `check`,
+`graph` and `explain NAME`. For the `clangup.1` client use the Python 3
+launcher `./buckmod` from the same resolver revision. The resolver's own
+example also supports `//mod.bxl`.
+
+Keep the resolver cell available before the first lock. Register each
+command in the root, including any commands from `dev_deps`. Dependency
+registrations apply only in that project's own workspace. Grant only
+`mod.resolve` the `.buckconfig.d/modules.lock` output. Ignore
+`/.buck2-commands/` in Git and keep it readable by Buck2. See
+[workspace commands](../../../README.md#workspace-commands).
 
 ## Build or update a checkout
 
@@ -66,6 +76,8 @@ used for the snapshot. Keep loopback URLs out of shared project pins.
 
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
-working trees, then `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests`
+working trees. Set `BUCK2` to the absolute path of the patched client and
+`BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run
+`BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests`
 in the registry for pinned packages. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.

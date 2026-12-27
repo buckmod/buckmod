@@ -15,6 +15,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUCK = Path(os.environ.get("BUCK2", ROOT / "buck2")).resolve()
+NATIVE = os.environ.get("BUCKMOD_TEST_COMMANDS") == "1"
+COMMANDS = """[commands]
+mod.resolve = command buckmod//internal/prepare.bxl:resolve
+mod.check = command buckmod//internal/prepare.bxl:check
+mod.graph = command buckmod//internal/prepare.bxl:graph
+mod.explain = command buckmod//internal/prepare.bxl:explain
+
+[command_outputs]
+mod.resolve = .buckconfig.d/modules.lock
+"""
 
 
 class Workspace(unittest.TestCase):
@@ -77,6 +87,8 @@ class Workspace(unittest.TestCase):
         return p.stdout
 
     def run_mod(self, *args, error=None):
+        if NATIVE:
+            return self.buck("mod", *args, error=error)
         p = subprocess.run(
             [ROOT / "buckmod", *args],
             check=False,
@@ -143,7 +155,7 @@ target_platform_detector_spec = target://...->prelude//platforms:default
         for name, pin in [("buckmod", resolver), ("registry", catalog)]:
             config += f"[external_cell_{name}]\n"
             config += "".join(f"{key} = {value}\n" for key, value in pin.items())
-        return config
+        return COMMANDS + config if NATIVE else config
 
 
 class RegistryTest(Workspace):

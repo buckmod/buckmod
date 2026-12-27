@@ -27,3 +27,12 @@ target_platform_detector_spec = target://...->prelude//platforms:default
 
 [cell_mappings]
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
+
+[commands]
+mod.resolve = command root//internal/prepare.bxl:resolve
+mod.check = command root//internal/prepare.bxl:check
+mod.graph = command root//internal/prepare.bxl:graph
+mod.explain = command root//internal/prepare.bxl:explain
+
+[command_outputs]
+mod.resolve = .buckconfig.d/modules.lock
