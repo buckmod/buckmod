@@ -50,7 +50,7 @@ def registrations(toolchains, nodes, index):
         plan = _plan(tc, catalog, role)
         if type(plan) == "string":
             return tc.name + ": " + plan
-        row = {"module": tc.name, "version": tc.version}
+        row = {"module": tc.name, "version": nodes[tc.name].version}
         for field, value in plan.items():
             encoded = json.encode(value)
             if "$(" in encoded or "\n" in encoded or "\r" in encoded:

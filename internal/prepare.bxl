@@ -1,0 +1,82 @@
+"""Prepare a disposable cell table for lazy manifest evaluation."""
+
+load("@root//:MODULE.bzl", "manifest")
+load("//internal:lock.bzl", "active_config", "external", "render")
+load("//internal:validate.bzl", "check_root")
+
+_ACTIVE = active_config()
+_ENTRY = """load("@%s//:MODULE.bzl", "manifest")
+write_package_value("buckmod.metadata", {"name": manifest.name, "public": manifest.public})
+"""
+
+def source_loads(names, imports):
+    loads = []
+    records = []
+    for i, name in enumerate(sorted(names)):
+        key = "m" + str(i)
+        loads.append('load("@%s//:MODULE.bzl", %s = "manifest")' % (imports[name], key))
+        records.append('    "%s": {"name": %s.name, "public": %s.public},' % (name, key, key))
+    return "\n".join(loads + ["records = {"] + records + ["}", ""])
+
+def _prepare(ctx):
+    error = check_root(manifest)
+    if error:
+        fail(error)
+    cells = ctx.audit().cell()
+    if not manifest.sources and "registry" in cells:
+        ctx.output.print_json({})
+        return
+    stage = ctx.cli_args.stage
+    if not stage.startswith(".buckmod-") or not stage[len(".buckmod-"):].replace("_", "0").isalnum():
+        fail("Expected a temporary directory under the workspace root")
+    # PACKAGE evaluation inherits the workspace PACKAGE across cell boundaries.
+    # Its toolchain imports may depend on the very lock we are about to create.
+    lazy = not (ctx.fs.exists("root//PACKAGE") or ctx.fs.exists("root//BUCK_TREE"))
+    state = {"digest": manifest.digest, "lazy": lazy}
+    if ctx.cli_args.check:
+        # Temporary mappings must not hide conflicts in the build configuration.
+        state.update(config = _ACTIVE, cells = cells)
+    for name in cells:
+        if name.startswith("_bm_"):
+            fail("Cell name reserved for discovery: " + name)
+    files = {}
+    mounts = {"_bm_meta": stage + "/metadata"}
+    mappings = {"buckmod": "root,registry,_bm_meta"}
+    config = {
+        "cells": mounts,
+        "cell_mappings": mappings,
+        "external_cells": {},
+    }
+    if "registry" not in cells:
+        mounts["registry"] = stage + "/registry"
+        files["registry/index.json"] = "{}"
+
+    imports = {}
+    for name, source in manifest.sources.items():
+        if "path" in source:
+            # Buck2 requires each local directory to have a single canonical name.
+            cell = name
+            mounts[cell] = source["path"]
+            config["external_cells"][cell] = "disabled"
+        else:
+            cell = "_bm_src_" + name
+            mounts[cell] = stage + "/sources/" + name
+            external(config, cell, source)
+        mappings[cell] = "buckmod"
+        imports[name] = cell
+        if lazy:
+            files["metadata/entries/" + name + "/PACKAGE"] = _ENTRY % cell
+    direct = list(manifest.deps) + list(manifest.dev_deps) + [t.name for t in manifest.toolchains]
+    first = [n for n in imports if n in direct] if not lazy else []
+    state["imports"] = imports
+    files["metadata/state.json"] = json.encode(state)
+    files["metadata/records.bzl"] = source_loads(first, imports)
+    mappings["_bm_meta"] = ",".join(imports.values())
+    files["config"] = render(config) + "\n"
+    # An action would analyze the execution platform before its toolchain exists.
+    ctx.output.print_json(files)
+
+prepare = bxl_main(impl = _prepare, cli_args = {
+    "stage": cli_args.string(),
+    "check": cli_args.bool(default = False),
+})

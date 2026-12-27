@@ -76,11 +76,35 @@ class Workspace(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
+    def run_mod(self, *args, error=None):
+        p = subprocess.run(
+            [ROOT / "buckmod", *args],
+            check=False,
+            cwd=self.root,
+            text=True,
+            timeout=90,
+            env={
+                **os.environ,
+                "BUCK2": str(BUCK),
+                "NO_PROXY": "127.0.0.1",
+                "no_proxy": "127.0.0.1",
+            },
+            capture_output=True,
+        )
+        self.assertEqual([], list(self.root.glob(".buckmod-*")))
+        if error:
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertIn(error, p.stderr, p.stderr)
+        else:
+            self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
     def resolver(self):
         files = [
             ROOT / "defs.bzl",
             ROOT / "mod.bxl",
             *sorted((ROOT / "internal").glob("*.bzl")),
+            *sorted((ROOT / "internal").glob("*.bxl")),
             *sorted((ROOT / "extensions").glob("*.bzl")),
         ]
         return self.archive(

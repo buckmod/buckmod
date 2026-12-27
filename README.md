@@ -1,10 +1,10 @@
 # Buckmod
 
-Buckmod resolves a root `MODULE.bzl` and a pinned registry into a Buck2
-configuration fragment. Commit the fragment and use ordinary Buck2 commands
-to build a fresh checkout. Buck2 fetches HTTP archives and Git revisions when
-it first loads their cells. The resolver runs only when you ask BXL to
-update or inspect the graph.
+Buckmod resolves a root `MODULE.bzl` into a Buck2 configuration fragment.
+Use a registry for published releases or point directly at a Git commit,
+HTTP archive or local checkout. Commit the lock so a fresh checkout can
+build with ordinary Buck2 commands. Buck2 fetches external cells on first
+use. Reading a source module's manifest during resolution counts as first use.
 
 A module is a versioned source tree with a Buck2 build. It can contain many
 packages, targets and languages. The application chooses toolchains, platforms
@@ -56,9 +56,11 @@ Regenerate the sample lock after editing its declaration or registry:
 
 ## Add Buckmod to a project
 
-Copy `buck2` to the project root and commit it with the executable bit set.
-Use `root` as the name of the project cell. Register the resolver
-and registry before running BXL. Local checkouts can use the paths below
+Copy [`buck2`](buck2) and [`buckmod`](buckmod) to the project root and keep
+both executable. The Buckmod launcher uses the Python 3 standard library
+to run BXL and replace the lock. Only dependency management needs it.
+Use `root` as the name of the project cell. Register the resolver and
+any registry before running BXL. Local checkouts can use the paths below
 directly. To bootstrap from HTTP, merge these entries into `.buckconfig` and
 replace the example URLs and digests. Each digest covers the compressed
 archive bytes. The resolver archive contains `defs.bzl`, `mod.bxl`,
@@ -97,6 +99,10 @@ toolchains = prelude,root
 execution_platforms = prelude//platforms:default
 ```
 
+For a source-only workspace, omit the `registry` entries and the
+`[external_cell_registry]` section. Set `buckmod = root` under
+`[cell_mappings]`. Keep the `buckmod` bootstrap pin.
+
 The lock check needs a Buck2 execution platform. Keep the project's
 existing registration if it already has one.
 
@@ -129,40 +135,65 @@ A corresponding registry snapshot might contain:
 }
 ```
 
-Keep resolution in BXL. A library may ship its development `MODULE.bzl`
+To work directly with a source tree, put its pin in the root `overrides`.
+The following declaration reads `calc`'s dependencies from its own
+`MODULE.bzl`. Replace the example URL and commit with a real pin.
+
+```python
+load("@buckmod//:defs.bzl", "git_override", "module")
+
+manifest = module(
+    "app",
+    deps = {"calc": "1.0"},
+    overrides = {
+        "calc": git_override(
+            remote = "https://example.org/calc.git",
+            commit = "0123456789abcdef0123456789abcdef01234567",
+        ),
+    },
+)
+```
+
+Use [`archive_override` or `local_path_override`](docs/resolution.md#source-overrides)
+in the same slot to switch sources. Keep labels such as `calc//math:math` in
+the application's BUCK files.
+
+A library may ship its development `MODULE.bzl`
 and lock unchanged. Its `PACKAGE` files can load a shared configuration
 interface through `@toolchains`. Ordinary targets need no imports from
 Buckmod or the registry.
 
 Generate the lock once and after changing dependencies. Buck2 reads
-configuration before running BXL. Keep the temporary output outside
-`.buckconfig.d` until the resolver exits successfully. The file check
+configuration before running BXL. The launcher stages any discovery cells
+and replaces the lock after successful resolution. The file check
 uses the root package to track the lock. An empty root `BUCK` file
 is sufficient with the default build file name.
 
 ```sh
-mkdir -p .buckconfig.d
 test -f BUCK || touch BUCK
-./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
-    mv modules.lock.tmp .buckconfig.d/modules.lock
-./buck2 bxl buckmod//mod.bxl:check
+./buckmod resolve
+./buckmod check
 ./buck2 targets calc//...
 ```
 
-Use an exported label such as `calc//math:math` in a normal `deps` attribute.
 Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 `.buckconfig.d/modules.lock` together.
 
 ## Inspect and verify
 
-| Command suffix for `buck2 bxl buckmod//mod.bxl` | Result |
+| Workspace command | Result |
 | --- | --- |
-| `:resolve` | Print a complete replacement lock to stdout. |
-| `:check` | Verify the complete lock file, effective settings and registered cells. |
-| `:graph` | Show versions and direct edges, including imported extension outputs. |
-| `:explain -- --name calc` | Show the source, visibility mapping and incoming requests. |
+| `./buckmod resolve` | Replace the lock if its contents changed. |
+| `./buckmod check` | Verify the complete lock file, effective settings and registered cells. |
+| `./buckmod graph` | Show versions and direct edges, including imported extension outputs. |
+| `./buckmod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-Run `:check` in CI before building, with the same configuration overrides
+The launcher uses `./buck2` by default. Set `BUCK2` to select another
+compatible executable. Registry-only projects can also call
+`./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
+The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
+
+Run `./buckmod check` in CI before building, with the same configuration overrides
 as the build. It recomputes the graph and compares the entire file with
 `:resolve` output, including the final newline. It also checks the values
 Buck2 will use after merging configuration layers. Keep local preferences
@@ -182,7 +213,7 @@ publication and the responsibilities of each cell.
 ### Working-tree integration
 
 [Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
-sample lock and archive cells. To run the same integration suite locally,
+sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
 place the four sibling checkouts listed in the workflow under one directory,
 using `buckmod-registry` for the registry checkout. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.

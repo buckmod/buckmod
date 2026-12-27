@@ -16,7 +16,7 @@ def check_deps(deps):
     if type(deps) != "dict":
         return "Dependencies must map cell names to exact version strings"
     for name, version in deps.items():
-        if not _token(name) or name in _RESERVED:
+        if not _token(name) or name in _RESERVED or name.startswith("_bm_"):
             return "Invalid or reserved cell name: " + repr(name)
         if not _token(version, "+"):
             return "Expected an exact version for {}. Got {}".format(name, repr(version))
@@ -49,8 +49,28 @@ def check_root(m):
     for key in m.extensions:
         if not _token(key):
             return "Invalid extension name: " + repr(key)
+    local = dict(m.local_paths)
+    for name, source in m.sources.items():
+        error = check_deps({name: "source"})
+        if error:
+            return error
+        if name in local:
+            return "Conflicting source and local_paths for " + name
+        if type(source) != "dict":
+            return "Expected a source override for " + name
+        if "path" in source:
+            if len(source) != 1:
+                return "Choose one source for " + name
+            local[name] = source["path"]
+        else:
+            for key in source:
+                if key not in ["git", "commit", "url", "sha256", "strip_prefix"]:
+                    return "Unexpected source field: " + str(key)
+            error = check_entry(source, False)
+            if error:
+                return name + ": " + error
     paths = {}
-    for name, path in m.local_paths.items():
+    for name, path in local.items():
         if type(path) != "string":
             return "Expected a string path for " + str(name)
         for component in path.split("/"):

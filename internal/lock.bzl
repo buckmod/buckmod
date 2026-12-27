@@ -6,6 +6,18 @@ _MOUNT = ".buckmod/"
 def _mapping(aliases):
     return ",".join([local if local == aliases[local] else local + "=" + aliases[local] for local in sorted(aliases)])
 
+def external(config, name, entry):
+    """Use identical fetch settings during discovery and in the final cell table."""
+    if "url" in entry:
+        config["external_cells"][name] = "archive"
+        source = {k: entry[k] for k in ["url", "sha256", "strip_prefix"] if k in entry}
+    else:
+        config["external_cells"][name] = "git"
+        source = {"git_origin": entry["git"], "commit_hash": entry["commit"]}
+        if len(entry["commit"]) == 64:
+            source["object_format"] = "sha256"
+    config["external_cell_" + name] = source
+
 def sections(manifest, graph):
     nodes = graph.nodes
     names = sorted(nodes)
@@ -28,21 +40,15 @@ def sections(manifest, graph):
             bindings[name] = name
             result["buckmod_toolchain_" + role] = row
         result["cell_mappings"]["toolchains"] = _mapping(bindings)
+    if manifest.sources:
+        # Include requests hidden by overrides and tags that leave cell mappings unchanged.
+        records = {n: nodes[n].entry for n in names if n in manifest.sources}
+        result["buckmod"]["inputs"] = sha256(json.encode([manifest.digest, records]))
     remote = [n for n in names if not nodes[n].path]
     if remote:
-        result["external_cells"] = {n: "archive" if "url" in nodes[n].entry else "git" for n in remote}
+        result["external_cells"] = {}
     for name in remote:
-        entry = nodes[name].entry
-        if "url" in entry:
-            result["external_cell_" + name] = {k: entry[k] for k in ["url", "sha256", "strip_prefix"] if k in entry}
-            continue
-        source = {
-            "git_origin": entry["git"],
-            "commit_hash": entry["commit"],
-        }
-        if len(entry["commit"]) == 64:
-            source["object_format"] = "sha256"
-        result["external_cell_" + name] = source
+        external(result, name, nodes[name].entry)
     return result
 
 def render(config):
@@ -54,9 +60,8 @@ def render(config):
                 lines.append(key + " =" + (" " + value if value else ""))
     return "\n".join(lines)
 
-def file_mismatch(config, contents):
+def file_mismatch(expected, contents):
     """Include the newline added by ctx.output.print in the generated file."""
-    expected = render(config) + "\n"
     if contents == expected:
         return None
     line = 1
@@ -77,18 +82,40 @@ def cell_mismatch(config, cells, root):
             return "Unexpected Buckmod cell " + name
     return None
 
-def config_mismatch(config):
-    """Inspect effective Buck settings during file loading, including local overrides."""
+def _names(key):
+    value = read_root_config("buckmod", key, "-")
+    return value.split(",") if value != "-" else []
+
+def active_config():
+    """Capture managed keys during loading, before discovery changes any cells."""
+    names = _names("modules")
+    roles = _names("toolchains")
+    keys = {
+        "buck2": ["strict_cell_mappings"],
+        "buckmod": ["format", "inputs", "modules", "toolchains"],
+        "buckmod_versions": names,
+        "cells": names,
+        "cell_mappings": names + ["root", "toolchains"],
+        "external_cells": names,
+    }
+    for name in names:
+        keys["external_cell_" + name] = ["url", "sha256", "strip_prefix", "git_origin", "commit_hash", "object_format"]
+    for role in roles:
+        keys["buckmod_toolchain_" + role] = ["module", "version", "profiles", "options", "artifacts"]
+    return {section: {k: read_root_config(section, k) for k in fields} for section, fields in keys.items()}
+
+def config_mismatch(config, active):
+    """Compare the resolved settings with the effective configuration of the build."""
     for section, fields in config.items():
         for key, value in fields.items():
-            if read_root_config(section, key) != value:
+            if active.get(section, {}).get(key) != value:
                 return "Missing or stale [" + section + "] " + key
     for name, kind in config.get("external_cells", {}).items():
         section = "external_cell_" + name
         optional = "strip_prefix" if kind == "archive" else "object_format"
-        if optional not in config[section] and read_root_config(section, optional) != None:
+        if optional not in config[section] and active.get(section, {}).get(optional) != None:
             return "Unexpected [" + section + "] " + optional
     for name in config["cells"]:
-        if name not in config.get("external_cells", {}) and read_root_config("external_cells", name) not in [None, "disabled"]:
+        if name not in config.get("external_cells", {}) and active["external_cells"].get(name) not in [None, "disabled"]:
             return "Expected a local cell: " + name
     return None

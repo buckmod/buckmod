@@ -1,9 +1,10 @@
 # Resolution and extensions
 
 Buckmod assigns one version and one Cell to each module name. A root
-project selects a registry snapshot. The registry supplies the published
-dependency graph, including the build rules needed to load each library.
-A consuming build never replays a dependency's development lock.
+project can combine registry records and source modules. A registry record
+supplies published dependency edges. A source override supplies a
+`MODULE.bzl` that describes those edges. The root selects the sources,
+build rules and toolchains for the entire graph.
 
 ## Root declaration
 
@@ -30,8 +31,9 @@ manifest = module(
 * [`toolchains`](toolchains.md) registers one implementation for each
   requested role. The root selects the implementation and its version.
   Each rule module resolves its ordinary dependencies through the same graph.
-* `overrides` replaces ordinary version requests, including those
-  from extensions. The selected release supplies its own dependencies.
+* A string in `overrides` selects one registry version for all callers,
+  including extensions. A [source override](#source-overrides) replaces
+  both the release and its metadata.
   The root takes responsibility for compatibility.
 * `local_paths` replaces the selected source with a project-relative
   working tree. The same registry record still determines the dependencies.
@@ -83,6 +85,72 @@ is an opaque exact identifier. Local paths use the same name syntax for
 each component. Choose unique paths and avoid existing cell roots. The
 resolver reserves the bootstrap names and standard Prelude aliases.
 
+## Source overrides
+
+Use an override to develop against a working tree, consume an unpublished
+commit or pin an upstream release archive. The value in `deps` records
+the version the caller requested. The root pin takes precedence over
+every request for that name, so the requested version needs no registry
+entry. An override alone grants no visibility.
+
+```python
+load("@buckmod//:defs.bzl", "archive_override", "git_override", "local_path_override", "module")
+
+manifest = module(
+    "app",
+    deps = {"client": "2", "server": "1"},
+    overrides = {
+        "client": git_override(
+            remote = "https://example.org/client.git",
+            commit = "0123456789abcdef0123456789abcdef01234567",
+        ),
+        "server": archive_override(
+            url = "https://example.org/server-1.tar.gz",
+            sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            strip_prefix = "server-1",
+        ),
+        "codec": local_path_override("libs/codec"),
+    },
+)
+```
+
+For example, `client` and `server` can both request `codec`. Both see the
+same local tree. The application sees only `client` and `server`.
+Each selected tree must contain a root `MODULE.bzl` like this one.
+
+```python
+load("@buckmod//:defs.bzl", "module")
+
+manifest = module("client", deps = {"codec": "3"}, platform = ["prelude", "toolchains"])
+```
+
+The declared name must match the override key. A manifest can load helpers
+from its own cell and Buckmod. Buck2 evaluates these files as Starlark.
+Use trusted sources. Keep imports needed only by a development workspace
+out of the manifest's top-level loads.
+
+The resolver reads `deps`, `rename`, `tags`, `use_repo` and `platform`.
+A package may set `dev_only = True` or declare a role such as
+`toolchain_role = "cxx"` for a root registration. The consumer supplies
+its own development dependencies, toolchain selections, extension
+implementations, bootstrap cells and overrides. A library's private pins
+never redirect another caller's fetches. Pin each unpublished transitive
+module at the root. Remaining dependencies use the registry.
+
+Git and archive pins follow the URL and digest rules above. Local paths
+must be normalized directories under the workspace. Use `local_paths` for
+a working copy that retains registry metadata, including trees that lack
+a manifest. Choose one method per name. For upstream projects with only
+BUCK files, publish a registry record describing their dependencies.
+
+Run `./buckmod resolve` after editing the declaration and `./buckmod check`
+in CI. The launcher accepts Buck2 options after the command, for example
+`./buckmod check -c cell_mappings.client=codec`. Use `./buckmod explain codec`
+to see all requests and the selected source. The lock identifies a Git
+revision as `git.<commit>`, an archive as `archive.<sha256>` and a local
+tree as `local`. It also records the URL, archive prefix or local path.
+The `_bm_` cell prefix is reserved for discovery.
+
 ## Selection
 
 1. Start with the root requirements. Follow the selected records' normal
@@ -109,7 +177,7 @@ once for different target platforms or build variants.
 
 ## Lock verification
 
-Run `./buck2 bxl buckmod//mod.bxl:check` to check the root workspace.
+Run `./buckmod check` to check the root workspace.
 Buckmod evaluates the manifest, registry and extension functions to derive
 the same settings as `:resolve`. It checks three views of that selection.
 
@@ -128,19 +196,22 @@ by the root `PACKAGE`. Application targets and their source archives stay
 lazy. Buck2 verifies archive contents on first use.
 
 The `inputs` field summarizes root declarations, extension versions,
-toolchain revisions and arguments, and resolver and registry pins. Buck2
-tracks loaded Starlark files separately. A change to a local helper can
+toolchain revisions and arguments, resolver and registry pins, and source
+overrides. It includes the public records read from source trees, even
+when a root override masks a changed version request. Editing ordinary
+files in a local tree leaves the lock valid. Buck2 tracks those files
+and loaded Starlark helpers separately. A change to a local helper can
 alter the resolved graph while `inputs` stays the same. The checker always
 uses the resolved settings and the full file. It never treats a matching
 `inputs` digest as proof that the lock is current.
 
 When the checker reports a section and key, inspect overrides in
 `.buckconfig.local`, `--config-file` and `-c`. A line number identifies
-the first file difference. Regenerate the lock to a temporary file
-outside `.buckconfig.d`, then replace the old file after a successful
-`:resolve`. If malformed configuration prevents Buck2 from starting,
+the first file difference. Run `./buckmod resolve` to replace the whole
+lock atomically. A failed resolution leaves the old file intact.
+If malformed configuration prevents Buck2 from starting,
 move the broken lock outside `.buckconfig.d` first. The bootstrap cells
-in the project configuration let `:resolve` run with no lock.
+in the project configuration let the resolver start with no lock.
 
 ## Extension example
 
@@ -178,8 +249,21 @@ The actual rule call stays in the library's BUCK file.
 Buck2 fixes the cell map before BXL executes, and Starlark resolves
 `load()` before calling a macro. Keep all extension imports in the
 bootstrap environment. Use an explicit lock update when adding a cell.
-The graph is computed from the registry index and root declaration.
-An arbitrary upstream BUCK file cannot supply missing registry metadata.
+The launcher first asks BXL for a temporary cell table. Buck2 fetches
+reachable source overrides as the resolver reads their manifests.
+Registry-backed packages keep their metadata in the index and can defer
+source downloads until the build. The checker captures the build's cell
+table and effective settings before applying the discovery configuration.
+
+With no workspace `PACKAGE` or `BUCK_TREE`, BXL evaluates independent
+manifest requests together using temporary `PACKAGE` files and
+`ctx.lazy.read_package_value`. Buck2 inherits workspace package settings
+across cell boundaries. Those settings can import toolchains that the
+first lock has yet to register. In workspaces with a root package file,
+BXL therefore emits ordinary Starlark loads for each newly reached batch
+of source modules. The launcher repeats the BXL command for each further
+batch. Both paths use the same graph traversal, validation and lock
+format. The temporary cells disappear when the command exits.
 
 One extension can return several version requests. The resolver selects
 them all, but each caller sees only the ones named in its own `use_repo`.

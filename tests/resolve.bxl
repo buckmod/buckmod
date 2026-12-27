@@ -1,6 +1,6 @@
 """Run with buck2 bxl //tests/resolve.bxl:test."""
 
-load("//:defs.bzl", "extension", "module", "toolchain")
+load("//:defs.bzl", "archive_override", "extension", "git_override", "local_path_override", "module", "toolchain")
 load("//extensions:clangup.bzl", "clangup", "sdk")
 load("//internal:lock.bzl", "render", "sections")
 load("//internal:resolve.bzl", "resolve")
@@ -108,6 +108,44 @@ def _inputs():
     _assert_eq("a = vendor/a" in lock, True)
     _assert_eq("external_cells" in lock, False)
     _assert_eq(resolve(module("empty"), {}).nodes, {})
+
+def _sources():
+    pins = {
+        "compiler": git_override(remote = "ssh://example.org/compiler", commit = "a" * 64),
+        "fast": archive_override(url = "https://example.org/fast.tar.gz", sha256 = "b" * 64),
+        "safe": local_path_override("src/safe"),
+    }
+    m = module(
+        "app",
+        toolchains = [toolchain("compiler", "1")],
+        overrides = pins,
+        extensions = {"tools": extension(version = "1", implementation = _tools)},
+        use_repo = {"tools": ["safe"]},
+    )
+
+    def read_sources(names):
+        return {
+            n: {"name": n, "public": module(n, toolchain_role = "cxx" if n == "compiler" else None).public}
+            for n in names
+        }
+
+    config = sections(m, resolve(m, {}, read_sources))
+    _assert_eq(config["external_cell_compiler"]["object_format"], "sha256")
+    _assert_eq(config["buckmod_toolchain_cxx"]["version"], "git." + "a" * 64)
+    _assert_eq(config["buckmod_versions"]["fast"], "archive." + "b" * 64)
+    _assert_eq(config["cells"]["safe"], "src/safe")
+    _assert_eq(config["cell_mappings"]["root"], "buckmod,compiler,prelude,safe,toolchains")
+    _reject(m, {}, "staged resolution")
+    _reject(module("app", overrides = {"_bm_meta": pins["fast"]}), {}, "reserved")
+    _reject(module("app", overrides = pins, local_paths = {"safe": "lib"}), {}, "Conflicting source")
+    _reject(module("app", overrides = pins, local_paths = {"nested": "src/safe/lib"}), {}, "share a cell")
+    for pin, message in [
+        (local_path_override("../dev"), "project-relative"),
+        (git_override(remote = "https://example.org/a", commit = "main"), "full lowercase"),
+        (archive_override(url = "https://example.org/a", sha256 = "bad"), "SHA-256"),
+        (archive_override(url = "https://example.org/a", sha256 = "b" * 64, strip_prefix = ".."), "strip_prefix"),
+    ]:
+        _reject(module("app", overrides = {"lib": pin}), {}, message)
 
 def _tools(_ctx):
     return {"fast": "1", "safe": "1"}
@@ -283,6 +321,7 @@ def _test(ctx):
     _cycles()
     _extensions()
     _inputs()
+    _sources()
     _imports()
     _archives()
     ctx.output.print("Buckmod resolver tests passed")

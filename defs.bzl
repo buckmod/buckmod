@@ -1,4 +1,20 @@
-"""Declarations evaluated only by the root workspace resolver."""
+"""Workspace declarations and the public metadata read from source modules."""
+
+def git_override(*, remote, commit):
+    """Select a Git tree at an immutable commit."""
+    return struct(source = {"git": remote, "commit": commit})
+
+def archive_override(*, url, sha256, strip_prefix = None):
+    """Select a pinned HTTP archive."""
+    source = {"url": url, "sha256": sha256}
+    if strip_prefix != None:
+        source["strip_prefix"] = strip_prefix
+    return struct(source = source)
+
+def local_path_override(path):
+    """Read both sources and module metadata from a working tree."""
+    return struct(source = {"path": path})
+
 
 def toolchain(name, version, *, implementation = None, inputs = {}, revision = "1"):
     """Request a registry rule package and optionally resolve its artifact inputs."""
@@ -35,19 +51,34 @@ def module(
         use_repo = {},
         rename = {},
         bootstrap = ["buckmod", "prelude", "toolchains"],
-        extensions = {}):
+        extensions = {},
+        platform = [],
+        dev_only = False,
+        toolchain_role = None):
     """Declare exact dependencies and root policy. Each dependency names one cell."""
+    sources = {}
+    versions = {}
+    for key, value in sorted(overrides.items()):
+        if type(value) == "struct" and hasattr(value, "source"):
+            sources[key] = value.source
+        else:
+            versions[key] = value
     fields = dict(
         name = name,
         deps = _sorted(deps),
         dev_deps = _sorted(dev_deps),
-        overrides = _sorted(overrides),
+        overrides = versions,
         local_paths = _sorted(local_paths),
         tags = _sorted(tags),
         use_repo = _sorted(use_repo),
         rename = _sorted(rename),
         bootstrap = sorted(bootstrap),
     )
+    # A consumer reads only the public projection. Development policy stays local.
+    public = {k: fields[k] for k in ["deps", "rename", "tags", "use_repo"]}
+    public.update(platform = platform, dev_only = dev_only)
+    if toolchain_role != None:
+        public["toolchain"] = toolchain_role
     inputs = struct(
         fields = fields,
         extensions = {k: extensions[k].version for k in sorted(extensions)},
@@ -55,4 +86,12 @@ def module(
         registry = _REGISTRY,
         resolver = _RESOLVER,
     )
-    return struct(toolchains = toolchains, extensions = extensions, digest = sha256(json.encode(inputs)), **fields)
+    digest = sha256(json.encode([inputs, sources] if sources else inputs))
+    return struct(
+        toolchains = toolchains,
+        extensions = extensions,
+        digest = digest,
+        sources = sources,
+        public = public,
+        **fields
+    )

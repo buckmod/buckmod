@@ -2,29 +2,15 @@
 
 load("@registry//:index.json", index = "value")
 load("@root//:MODULE.bzl", "manifest")
-load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
+load("//internal:lock.bzl", "active_config", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", _resolve = "resolve")
 
-def _graph():
-    graph = _resolve(manifest, index)
-    if type(graph) == "string":
-        fail(graph)
-    return graph
-
-# Buck only exposes read_root_config during loading. Keep the mismatch as data
-# so that resolve can repair a stale lock, including a missing first lock.
-_GRAPH = _graph()
-_NODES = _GRAPH.nodes
-_CONFIG = sections(manifest, _GRAPH)
-_MISMATCH = config_mismatch(_CONFIG)
+_ACTIVE = active_config()
 _LOCK = "root//.buckconfig.d/modules.lock"
-_REPAIR = "Regenerate .buckconfig.d/modules.lock with :resolve."
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with ./buckmod resolve."
 
-def _lock_impl(ctx):
-    ctx.output.print(render(_CONFIG))
-
-def _verify_impl(bxl_ctx, lock, checked):
-    error = file_mismatch(_CONFIG, lock.read_string())
+def _verify_impl(bxl_ctx, expected, lock, checked):
+    error = file_mismatch(expected, lock.read_string())
     if error:
         fail(error + ". " + _REPAIR)
     bxl_ctx.bxl_actions().actions.write(checked, "ok\n")
@@ -33,15 +19,16 @@ def _verify_impl(bxl_ctx, lock, checked):
 _verify = bxl.dynamic_actions(
     impl = _verify_impl,
     attrs = {
+        "expected": dynattrs.value(str),
         "lock": dynattrs.artifact_value(),
         "checked": dynattrs.output(),
     },
 )
 
-def _check_impl(ctx):
+def _check(ctx, config, state):
     if not ctx.fs.exists(_LOCK):
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
-    error = _MISMATCH or cell_mismatch(_CONFIG, ctx.audit().cell(), ctx.root())
+    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root())
     if error:
         fail("{}. {} Check for conflicting Buck2 configuration overrides.".format(error, _REPAIR))
 
@@ -49,29 +36,31 @@ def _check_impl(ctx):
     lock = ctx.fs.source(_LOCK)
     actions = ctx.bxl_actions().actions
     checked = actions.declare_output("checked")
-    actions.dynamic_output_new(_verify(lock = lock, checked = checked.as_output()))
+    actions.dynamic_output_new(_verify(expected = render(config) + "\n", lock = lock, checked = checked.as_output()))
     ctx.output.stream("Module lock matches the selected graph", wait_on = [ctx.output.ensure(checked)])
 
-def _edges(names):
-    return ", ".join([n + "@" + _NODES[n].version for n in sorted(names)])
+def _edges(nodes, names):
+    return ", ".join([n + "@" + nodes[n].version for n in sorted(names)])
 
-def _graph_impl(ctx):
-    ctx.output.print(manifest.name + " -> " + _edges([name for name in _GRAPH.root.values() if name in _NODES]))
-    for role, registration in _GRAPH.toolchains.items():
-        ctx.output.print("toolchain " + role + " -> " + _edges([registration["module"]]))
-    for name, node in _NODES.items():
-        ctx.output.print(name + "@" + node.version + (" -> " + _edges(node.deps) if node.deps else ""))
+def _graph(ctx, graph):
+    nodes = graph.nodes
+    ctx.output.print(manifest.name + " -> " + _edges(nodes, [name for name in graph.root.values() if name in nodes]))
+    for role, registration in graph.toolchains.items():
+        ctx.output.print("toolchain " + role + " -> " + _edges(nodes, [registration["module"]]))
+    for name, node in nodes.items():
+        ctx.output.print(name + "@" + node.version + (" -> " + _edges(nodes, node.deps) if node.deps else ""))
 
-def _explain_impl(ctx):
+def _explain(ctx, graph):
+    nodes = graph.nodes
     name = ctx.cli_args.name
-    if name not in _NODES:
+    if name not in nodes:
         fail("Unknown module: " + name)
-    node = _NODES[name]
-    ctx.output.print(name + "@" + node.version + (" (override)" if name in manifest.overrides else ""))
+    node = nodes[name]
+    ctx.output.print(name + "@" + node.version + (" (override)" if name in manifest.overrides or name in manifest.sources else ""))
     if node.entry.get("toolchain"):
         role = node.entry["toolchain"]
         ctx.output.print("root toolchain: " + role)
-        row = _GRAPH.toolchains[role]
+        row = graph.toolchains[role]
         ctx.output.print("profiles: " + row["profiles"])
         for key, pin in json.decode(row["artifacts"]).items():
             ctx.output.print("{}: {}#{} sha256 {}".format(key, pin["package"], pin["target"], pin["sha256"]))
@@ -81,11 +70,35 @@ def _explain_impl(ctx):
         ctx.output.print(node.entry["url"] + " sha256 " + node.entry["sha256"])
     else:
         ctx.output.print(node.entry["git"] + " at " + node.entry["commit"])
-    ctx.output.print("visible cells: " + (_CONFIG["cell_mappings"][name] or "(self only)"))
+    ctx.output.print("visible cells: " + (sections(manifest, graph)["cell_mappings"][name] or "(self only)"))
     for owner, version in node.requests:
         ctx.output.print(owner + " requires " + name + "@" + version)
 
-resolve = bxl_main(impl = _lock_impl, cli_args = {})
-check = bxl_main(impl = _check_impl, cli_args = {})
-graph = bxl_main(impl = _graph_impl, cli_args = {})
-explain = bxl_main(impl = _explain_impl, cli_args = {"name": cli_args.string()})
+def run(ctx, command, state, read_sources = None):
+    graph = _resolve(manifest, index, read_sources)
+    if type(graph) == "string":
+        fail(graph)
+    if hasattr(graph, "pending"):
+        return graph.pending
+    if command == "resolve":
+        ctx.output.print(render(sections(manifest, graph)))
+    elif command == "check":
+        _check(ctx, sections(manifest, graph), state)
+    elif command == "graph":
+        _graph(ctx, graph)
+    elif command == "explain":
+        _explain(ctx, graph)
+    else:
+        fail("Unknown command: " + command)
+    return None
+
+def _command(command):
+    def impl(ctx):
+        run(ctx, command, {"config": _ACTIVE, "cells": ctx.audit().cell()})
+
+    return bxl_main(impl = impl, cli_args = {"name": cli_args.string()} if command == "explain" else {})
+
+resolve = _command("resolve")
+check = _command("check")
+graph = _command("graph")
+explain = _command("explain")

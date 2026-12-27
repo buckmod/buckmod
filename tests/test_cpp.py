@@ -33,7 +33,9 @@ class CppWorkspace(Workspace):
             self.archive(name, tree(path)), platform=["prelude", "toolchains"], **fields
         )
 
-    def project(self, resolver, index, name, compiler, deps, dev_deps, release=None):
+    def project(
+        self, resolver, index, name, compiler, deps, dev_deps, release=None, source=None
+    ):
         config = self.config(resolver, index, name + "-index")
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
@@ -43,24 +45,27 @@ class CppWorkspace(Workspace):
         config = config.replace(
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
+        imports = (
+            'load("@buckmod//:defs.bzl", "module", "toolchain", "archive_override")'
+        )
+        registration = 'toolchain("rules_cpp_toolchain", "1")'
+        if release:
+            host = platform.machine() + "-unknown-linux-gnu"
+            imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
+            registration = f'clangup(rules="1", compiler="{release}", host="{host}")'
+        overrides = f'{{"calc": archive_override(**{source!r})}}' if source else "{}"
         files = {
             "BUCK": (self.example / "BUCK").read_text(),
             ".buckconfig": config + f"[rules_cppm]\ncompiler = {compiler}\n",
-            "MODULE.bzl": f'''load("@buckmod//:defs.bzl", "module", "toolchain")
+            "MODULE.bzl": f'''{imports}
 manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
-                  toolchains=[toolchain("rules_cpp_toolchain", "1")])
+                  platform=["prelude", "toolchains"], overrides={overrides},
+                  toolchains=[{registration}])
 ''',
             "PACKAGE": (self.example / "PACKAGE").read_text(),
             ".clang-tidy": (self.example / ".clang-tidy").read_text(),
             ".clang-format": (self.example / ".clang-format").read_text(),
         }
-        if release:
-            host = platform.machine() + "-unknown-linux-gnu"
-            files["MODULE.bzl"] = f'''load("@buckmod//:defs.bzl", "module")
-load("@buckmod//extensions:clangup.bzl", "clangup")
-manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
-                  toolchains=[clangup(rules="1", compiler="{release}", host="{host}")])
-'''
         for path in [
             "buck/config",
             "buck/toolchains",
@@ -81,17 +86,24 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        files[".buckconfig.d/modules.lock"] = self.resolve()
+        if source:
+            self.run_mod("resolve")
+            self.run_mod("check")
+        else:
+            files[".buckconfig.d/modules.lock"] = self.resolve()
         return files
 
     def test_consumer(self):
         self.consume()
 
+    def test_source_consumer(self):
+        self.consume(direct=True)
+
     def test_inline_tests(self):
         fixture = os.getenv("BUCKMOD_MTEST", ROOT / "tests/fixtures/unit")
         self.consume(Path(fixture).resolve())
 
-    def consume(self, mtest=None):
+    def consume(self, mtest=None, direct=False):
         packages = self.packages
         resolver = self.resolver()
         rules = {"rules_cppm": "0.8.0"}
@@ -138,9 +150,11 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         finally:
             self.kill()
             self.root = consumer
-        index["calc@1"] = dict(
-            self.archive("calc", files), platform=["prelude", "toolchains"], deps=rules
-        )
+        archive = self.archive("calc", files)
+        if not direct:
+            index["calc@1"] = dict(
+                archive, platform=["prelude", "toolchains"], deps=rules
+            )
         release = None
         if path := os.getenv("BUCKMOD_CLANG_INDEX"):
             records = json.loads(Path(path).read_text())
@@ -155,6 +169,7 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             rules | {"calc": "1"},
             {"cpp_devtools": "1"},
             release=release,
+            source=archive if direct else None,
         )
         # Ordinary builds start with only the committed files and the lock.
         self.kill()

@@ -6,17 +6,29 @@ load(":validate.bzl", "bind_imports", "check_deps", "check_entry", "check_root")
 def _requests(owner, deps):
     return [(owner, name, deps[name]) for name in sorted(deps)]
 
-def _expand(m, index, pending, nodes, allowed = None):
+def _version(source):
+    if "git" in source:
+        return "git." + source["commit"]
+    if "url" in source:
+        return "archive." + source["sha256"]
+    return "local"
+
+def _expand(m, index, pending, nodes, read_sources, allowed = None):
     # Every nonempty round discovers a record or exhausts the frontier.
-    for _ in range(len(index) + 1):
+    for _ in range(len(index) + len(m.sources) + 1):
         if not pending:
             return None
         frontier = pending
         pending = []
+        names = sorted({n: True for _, n, _ in frontier if n in m.sources and n not in nodes})
+        records = read_sources(names) if names else {}
+        if hasattr(records, "pending"):
+            return records
         for owner, name, requested in frontier:
             if name == m.name:
                 return "{} depends on the root module {}".format(owner, name)
-            version = m.overrides.get(name, requested)
+            source = m.sources.get(name)
+            version = _version(source) if source else m.overrides.get(name, requested)
             label = name + "@" + version
             if name in nodes:
                 if nodes[name].entry.get("toolchain") or nodes[name].entry.get("dev_only"):
@@ -28,12 +40,23 @@ def _expand(m, index, pending, nodes, allowed = None):
                     )
                 first.requests.append((owner, requested))
                 continue
-            if label not in index:
+            path = m.local_paths.get(name)
+            if source:
+                record = records.get(name)
+                if not record or record["name"] != name:
+                    return "Expected MODULE.bzl to declare {}. Got {}".format(name, record["name"] if record else None)
+                path = source.get("path")
+                public = record["public"]
+                if type(public) != "dict" or any([k not in ["deps", "rename", "use_repo", "platform", "tags", "toolchain", "dev_only"] for k in public]):
+                    return "Invalid public metadata for " + name
+                entry = public | ({} if path else source)
+            elif label in index:
+                entry = index[label]
+            else:
                 return "{} requires {}, missing from the registry".format(owner, label)
-            entry = index[label]
             if type(entry) == "dict" and "artifacts" in entry:
                 return label + " is an artifact release, not a module"
-            error = check_entry(entry, name in m.local_paths)
+            error = check_entry(entry, path != None)
             if error:
                 return label + ": " + error
             if entry.get("toolchain") and allowed != "toolchain":
@@ -49,7 +72,7 @@ def _expand(m, index, pending, nodes, allowed = None):
                 entry = entry,
                 deps = dict(deps),
                 aliases = {},
-                path = m.local_paths.get(name),
+                path = path,
             )
             pending.extend(_requests(label, deps))
         allowed = None
@@ -87,7 +110,7 @@ def _cycle(nodes):
 
     return None
 
-def _extend(m, index, nodes):
+def _extend(m, index, nodes, read_sources):
     # Each extension sees the same application graph. Merge all requests together.
     tags = {m.name: m.tags}
     for name in sorted(nodes):
@@ -110,7 +133,7 @@ def _extend(m, index, nodes):
             return "Extension {}: {}".format(key, error)
         outputs[key] = deps
         requests.extend(_requests("extension " + key, deps))
-    error = _expand(m, index, requests, nodes)
+    error = _expand(m, index, requests, nodes, read_sources)
     if error:
         return error
     for name, node in nodes.items():
@@ -142,27 +165,29 @@ def _bind(m, nodes, outputs):
         root[tc.name] = tc.name
     return root
 
-def resolve(m, index):
-    """Return the selected graph, or a string the caller can report with fail()."""
+def resolve(m, index, read_sources = None):
+    """Return the graph, a pending manifest batch, or a diagnostic string."""
     error = check_root(m)
     if error:
         return error
     if type(index) != "dict":
         return "Expected a registry indexed by name@version"
+    if m.sources and read_sources == None:
+        return "Source overrides need staged resolution. Run ./buckmod resolve or ./buckmod check."
     nodes = {}
     for owner, deps, kind in [
         (m.name + " (toolchain)", {t.name: t.version for t in m.toolchains}, "toolchain"),
         (m.name + " (dev)", m.dev_deps, "dev"),
         (m.name, m.deps, None),
     ]:
-        error = _expand(m, index, _requests(owner, deps), nodes, kind)
+        error = _expand(m, index, _requests(owner, deps), nodes, read_sources, kind)
         if error:
             return error
     error = _cycle(nodes)
     if error:
         return error
-    outputs = _extend(m, index, nodes)
-    if type(outputs) == "string":
+    outputs = _extend(m, index, nodes, read_sources)
+    if type(outputs) != "dict":
         return outputs
     aliases = _bind(m, nodes, outputs)
     if type(aliases) == "string":
@@ -170,7 +195,7 @@ def resolve(m, index):
     error = _cycle(nodes)
     if error:
         return error
-    for name in list(m.overrides) + list(m.local_paths):
+    for name in list(m.overrides) + list(m.local_paths) + list(m.sources):
         if name not in nodes:
             return "Unused root override: " + str(name)
     selected = registrations(m.toolchains, nodes, index)
