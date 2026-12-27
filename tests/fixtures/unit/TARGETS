@@ -1,0 +1,10 @@
+load("@rules_cppm//:defs.bzl", "cxx_module")
+
+cxx_module(name = "mtest", srcs = ["src/fixture.cppm"], visibility = ["PUBLIC"])
+cxx_library(
+    name = "macros",
+    exported_headers = {"mtest/mtest.h": "include/fixture.h"},
+    header_namespace = "",
+    visibility = ["PUBLIC"],
+)
+export_file(name = "main.cc", src = "src/main.cc", visibility = ["PUBLIC"])
