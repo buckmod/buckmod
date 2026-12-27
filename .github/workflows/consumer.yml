@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Install host tools
         run: |
-          dnf install -y python3 git tar gzip zstd binutils python3-pyyaml \
+          dnf install -y python3 git diffutils tar gzip zstd binutils python3-pyyaml \
             clang clang-tools-extra llvm lld compiler-rt libcxx-devel libcxx-static \
             libcxxabi-devel libcxxabi-static libunwind-devel gcc-c++ libstdc++-devel libasan
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
