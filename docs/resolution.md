@@ -143,9 +143,9 @@ a working copy that retains registry metadata, including trees that lack
 a manifest. Choose one method per name. For upstream projects with only
 BUCK files, publish a registry record describing their dependencies.
 
-Run `./buckmod resolve` after editing the declaration and `./buckmod check`
+Run `./buck2 mod resolve` after editing the declaration and `./buck2 mod check`
 in CI. The launcher accepts Buck2 options after the command, for example
-`./buckmod check -c cell_mappings.client=codec`. Use `./buckmod explain codec`
+`./buck2 mod check -c cell_mappings.client=codec`. Use `./buck2 mod explain codec`
 to see all requests and the selected source. The lock identifies a Git
 revision as `git.<commit>`, an archive as `archive.<sha256>` and a local
 tree as `local`. It also records the URL, archive prefix or local path.
@@ -177,7 +177,7 @@ once for different target platforms or build variants.
 
 ## Lock verification
 
-Run `./buckmod check` to check the root workspace.
+Run `./buck2 mod check` to check the root workspace.
 Buckmod evaluates the manifest, registry and extension functions to derive
 the same settings as `:resolve`. It checks three views of that selection.
 
@@ -207,7 +207,7 @@ uses the resolved settings and the full file. It never treats a matching
 
 When the checker reports a section and key, inspect overrides in
 `.buckconfig.local`, `--config-file` and `-c`. A line number identifies
-the first file difference. Run `./buckmod resolve` to replace the whole
+the first file difference. Run `./buck2 mod resolve` to replace the whole
 lock atomically. A failed resolution leaves the old file intact.
 If malformed configuration prevents Buck2 from starting,
 move the broken lock outside `.buckconfig.d` first. The bootstrap cells

@@ -55,14 +55,14 @@ jobs:
         working-directory: buckmod
         run: |
           ./buck2 bxl //tests/resolve.bxl:test
-          ./buck2 bxl //mod.bxl:check
+          ./buck2 mod check
           ./buck2 bxl //mod.bxl:resolve > /tmp/sample.lock
           diff -u .buckconfig.d/modules.lock /tmp/sample.lock
           ./buck2 build //:sample
       - name: Exercise HTTP cells and standalone C++ consumers
         working-directory: buckmod
         run: |
-          export BUCKMOD_SOURCES="$PWD/.."
+          export BUCKMOD_SOURCES="$PWD/.." BUCKMOD_TEST_COMMANDS=1
           python3 -m unittest discover -s tests -v > /tmp/results 2>&1 || { cat /tmp/results; exit 1; }
           cat /tmp/results
           grep -q '^test_inline_tests ' /tmp/results || exit 1

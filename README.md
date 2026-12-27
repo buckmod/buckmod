@@ -16,9 +16,10 @@ For a short guide to updating locks and diagnosing cell visibility, see the
 ## Run the example
 
 Install [DotSlash](https://dotslash-cli.com/) and run the checked-in
-`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.1](https://github.com/buckmod/clangup/tree/main/tools/buck2)
-with HTTP archive cells and strict cell mappings. DotSlash downloads the
-host archive from R2 on first use and verifies its SHA-256 digest.
+`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.2](https://github.com/buckmod/clangup/tree/main/tools/buck2)
+with workspace commands, HTTP archive cells and strict cell mappings.
+DotSlash downloads the host archive from R2 on first use and verifies
+its SHA-256 digest.
 Use this launcher for every workspace command so build files and BXL
 agree on which dependency names are visible.
 
@@ -26,9 +27,9 @@ The sample uses a local registry and local source trees.
 
 ```sh
 ./buck2 build //:sample --show-output
-./buck2 bxl //mod.bxl:graph
-./buck2 bxl //mod.bxl:explain -- --name common
-./buck2 bxl //mod.bxl:check
+./buck2 mod graph
+./buck2 mod explain common
+./buck2 mod check
 ./buck2 bxl //tests/resolve.bxl:test
 python3 -m unittest discover -s tests
 ```
@@ -50,17 +51,13 @@ a direct dependency first.
 Regenerate the sample lock after editing its declaration or registry:
 
 ```sh
-./buck2 bxl //mod.bxl:resolve > modules.lock.tmp &&
-    mv modules.lock.tmp .buckconfig.d/modules.lock
+./buck2 mod resolve
 ```
 
 ## Add Buckmod to a project
 
-Pin a compatible [`buck2`](buck2) launcher at the project root. With
-`2026-12-15-clangup.1`, also copy [`buckmod`](buckmod) and keep both files
-executable. The Buckmod launcher uses the Python 3 standard library to run
-BXL and replace the lock. A client with [workspace commands](#workspace-commands)
-can run the same resolver directly as `./buck2 mod`.
+Copy the executable [`buck2`](buck2) launcher to the project root and
+add the [workspace commands](#workspace-commands) to `.buckconfig`.
 Use `root` as the name of the project cell. Register the resolver and
 any registry before running BXL. Local checkouts can use the paths below
 directly. To bootstrap from HTTP, merge these entries into `.buckconfig` and
@@ -173,8 +170,8 @@ is sufficient with the default build file name.
 
 ```sh
 test -f BUCK || touch BUCK
-./buckmod resolve
-./buckmod check
+./buck2 mod resolve
+./buck2 mod check
 ./buck2 targets calc//...
 ```
 
@@ -240,17 +237,19 @@ and [loading boundaries](docs/resolution.md#loading-boundaries).
 
 | Workspace command | Result |
 | --- | --- |
-| `./buckmod resolve` | Replace the lock if its contents changed. |
-| `./buckmod check` | Verify the complete lock file, effective settings and registered cells. |
-| `./buckmod graph` | Show versions and direct edges, including imported extension outputs. |
-| `./buckmod explain calc` | Show the source, visibility mapping and incoming requests. |
+| `./buck2 mod resolve` | Replace the lock if its contents changed. |
+| `./buck2 mod check` | Verify the complete lock file, effective settings and registered cells. |
+| `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
+| `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-The Python launcher uses `./buck2` by default. Set `BUCK2` to select
-another compatible executable. Registry-only projects can also call
+Projects pinned to `2026-12-15-clangup.1` can use the Python 3
+[`./buckmod`](buckmod) launcher in place of `./buck2 mod`. It uses
+`./buck2` by default and accepts a `BUCK2` executable override.
+Registry-only projects can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
 The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
 
-Run `./buckmod check` in CI before building, with the same configuration overrides
+Run `./buck2 mod check` in CI before building, with the same configuration overrides
 as the build. It recomputes the graph and compares the entire file with
 `:resolve` output, including the final newline. It also checks the values
 Buck2 will use after merging configuration layers. Keep local preferences

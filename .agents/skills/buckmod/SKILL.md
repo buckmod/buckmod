@@ -29,8 +29,8 @@ the whole lock. Keep the temporary file outside `.buckconfig.d`. A config
 overlay merges keys and can preserve removed cells.
 
 ```sh
-./buckmod resolve
-./buckmod check
+./buck2 mod resolve
+./buck2 mod check
 ```
 
 Registry-only projects can also use `./buck2 bxl buckmod//mod.bxl:resolve`
@@ -41,7 +41,7 @@ platform registration. Inspect local overrides for a section/key mismatch.
 A matching `inputs` digest alone cannot establish freshness. An extension
 can change through a transitive Starlark load.
 
-Use `./buckmod graph` and `./buckmod explain <module>` to follow requests, pins and
+Use `./buck2 mod graph` and `./buck2 mod explain <module>` to follow requests, pins and
 visible aliases. A label accepted by the CLI may still be invisible in a
 BUCK file. Check that cell's direct `deps`, `rename`, `platform` and
 `use_repo` imports. Keep the selected toolchain and `dev_deps` at the root.
