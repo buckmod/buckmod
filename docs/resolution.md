@@ -32,8 +32,8 @@ different alias for a same-named dependency. Use `mod explain` with a root
 alias or the full identity. Extension hooks see the full identity.
 
 The same selectors work in `dev_deps` and toolchain registrations.
-Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.0")` or pass
-`rules = "buckmod/rules_cpp_toolchain@0.1.0"` to the clangup extension.
+Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.1")` or pass
+`rules = "buckmod/rules_cpp_toolchain@0.1.1"` to the clangup extension.
 The toolchain role still selects the workspace alias such as `cxx_rules`.
 
 ## Root declaration

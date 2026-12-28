@@ -82,9 +82,9 @@ load("@buckmod//:defs.bzl", "module", "toolchain")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.9.0", "calc": "1"},
-    dev_deps = {"cpp_devtools": "0.1.0"},
-    toolchains = [toolchain("rules_cpp_toolchain", "0.1.0")],
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
+    dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.1"},
+    toolchains = [toolchain("buckmod/rules_cpp_toolchain", "0.1.1")],
 )
 ```
 
@@ -94,10 +94,9 @@ the compiler, library and developer tools.
 
 | Record | Additional fields |
 | --- | --- |
-| `rules_cppm@0.9.0` | `"platform": ["prelude", "toolchains"]` |
-| `rules_cpp_toolchain@0.1.0` | `"toolchain": "cxx", "deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
-| `calc@1` | `"deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
-| `cpp_devtools@0.1.0` | `"dev_only": true, "deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
+| `buckmod/rules_cppm@0.9.2` | `"platform": ["prelude", "toolchains"]` |
+| `buckmod/rules_cpp_toolchain@0.1.1` | `"toolchain": "cxx", "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
+| `buckmod/cpp_devtools@0.1.1` | `"dev_only": true, "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
 
 The resolver rejects two implementations of the same role. A project
 can register distinct roles together. `toolchains//` sees the root,
@@ -164,9 +163,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.9.0"},
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
     toolchains = [clangup(
-        rules = "0.1.0",
+        rules = "buckmod/rules_cpp_toolchain@0.1.1",
         compiler = "clang@23.1.8-1",
         host = "x86_64-unknown-linux-gnu",
     )],
@@ -187,9 +186,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
 host = "x86_64-unknown-linux-gnu"
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.9.0", "calc": "1"},
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
     toolchains = [clangup(
-        rules = "0.1.0",
+        rules = "buckmod/rules_cpp_toolchain@0.1.1",
         host = host,
         compiler = "clang@23.1.8-1",
         runtime = "libcxx@23.1.8-1",

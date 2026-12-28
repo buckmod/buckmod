@@ -155,7 +155,7 @@ class Bootstrap(test_registry.Workspace):
 
     def test_starter_pins(self):
         self.serve()
-        self.publish()
+        index = self.index(self.publish())
         snapshot = self.work / "snapshot"
         git = self.work / "git"
         self.snapshot_workspace(snapshot)
@@ -184,16 +184,22 @@ class Bootstrap(test_registry.Workspace):
         self.assertEqual(
             git_lock["buckmod"]["toolchains"], http_lock["buckmod"]["toolchains"]
         )
-        expected = {}
+        # The Git starter and the registry example release independently.
+        starter = lock(self.starter)
+        self.assertEqual(
+            dict(git_lock["buckmod_versions"]), dict(starter["buckmod_versions"])
+        )
         for name, version in versions.items():
-            metadata = test_registry.DATA / "modules" / name / version / "metadata.json"
-            source = json.loads(metadata.read_text())["source"]
-            expected[name] = "git." + source["commit"]
+            cell = "external_cell_" + name
             self.assertEqual(
-                git_lock["external_cell_" + name]["git_origin"],
-                (self.sources / source["repo"]).as_uri(),
+                git_lock[cell]["git_origin"], (self.sources / name).as_uri()
             )
-        self.assertEqual(dict(git_lock["buckmod_versions"]), expected)
+            self.assertEqual(
+                git_lock[cell]["commit_hash"], starter[cell]["commit_hash"]
+            )
+            entry = index[f"{name}@{version}"]
+            for key in ("url", "sha256"):
+                self.assertEqual(http_lock[cell][key], entry[key])
 
     def test_pin_changes_preserve_unrelated_settings(self):
         project = self.work / "consumer"

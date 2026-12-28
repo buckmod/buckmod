@@ -105,13 +105,22 @@ dependencies remain pinned. Add an exact version such as `"fmt": "acme/fmt@1"`
 to the existing `deps` in `MODULE.bzl` and regenerate the lock. A private catalog
 can contain just your team's libraries. Each workspace uses one registry.
 
-For the official catalog select `https://registry.buckmod.dev`. First pin
-a Buckmod commit with [namespace support](resolution.md#package-identity-and-local-names)
-using `python3 -m tools.bootstrap ../demo --resolver-commit COMMIT`. Then copy the
-[registry manifest](../examples/registry/MODULE.bzl) and its
-[version list](../examples/registry/versions.json) into the project
-before attaching the registry. This replaces the example manifest.
-For an existing project, edit only the dependencies you want to switch.
+To switch a fresh starter to the official C++ packages, run these commands
+from a reviewed Buckmod checkout with [namespace support](resolution.md#package-identity-and-local-names).
+The first command updates the resolver while the project still uses Git
+dependencies. The [example manifest](../examples/registry/MODULE.bzl) and
+[version list](../examples/registry/versions.json) then select the published
+modules, toolchain and developer tools.
+
+```sh
+python3 -m tools.bootstrap ../demo --resolver-commit "$(git rev-parse HEAD)"
+cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
+python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
+(cd ../demo && ./buck2 mod graph && ./buck2 run //app:app)
+```
+
+The copy step replaces the starter manifest. For an existing project, edit
+only the dependencies you want to switch and keep the project's own name.
 Commit both bootstrap fragments, the updated manifest, any version list,
 the lock and the command registrations.
 
