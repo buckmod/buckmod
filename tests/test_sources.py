@@ -1,5 +1,6 @@
 """Exercise native cell discovery against isolated HTTP, Git and local sources."""
 
+import json
 import subprocess
 
 from test_http import NATIVE, Workspace
@@ -308,6 +309,35 @@ class Sources(Workspace):
         self.run_mod("resolve")
         self.run_mod("check")
         self.assertNotIn("codec", self.lock.read_text())
+
+    def test_v1_requires_root_pins(self):
+        self.project()
+        leaf = self.archive("leaf", {"MODULE.bzl": module("leaf")})
+        lib = self.root / "lib"
+        lib.mkdir()
+        (lib / "MODULE.bzl").write_text(module("lib", deps={"leaf": leaf}))
+        self.manifest.write_text(module("app", deps={"lib": {"path": "lib"}}))
+        plan = json.loads(
+            self.buck(
+                "bxl", "buckmod//commands.bxl:resolve", "--", "--request", '{"argv":[]}'
+            )
+        )
+        self.assertEqual(plan["version"], 1)
+        stage = self.root / ".buckmod-v1"
+        for name, data in plan["files"].items():
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data.replace("__BUCK2_STAGE__", stage.name))
+        self.buck(
+            "bxl",
+            "--config-file",
+            stage / "config",
+            "buckmod" + plan["bxl"],
+            "--",
+            *plan["args"],
+            error="require workspace command protocol v2",
+        )
+        self.assertFalse(self.lock.exists())
 
     def test_recursive_sources(self):
         self.project()

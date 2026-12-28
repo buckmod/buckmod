@@ -112,15 +112,13 @@ class Workspace(unittest.TestCase):
         return p.stdout
 
     def resolver(self):
-        files = [
-            ROOT / "defs.bzl",
-            ROOT / "validation.bzl",
-            ROOT / "commands.bxl",
-            ROOT / "mod.bxl",
-            *sorted((ROOT / "internal").glob("*.bzl")),
-            *sorted((ROOT / "internal").glob("*.bxl")),
-            *sorted((ROOT / "extensions").glob("*.bzl")),
-        ]
+        files = []
+        for name in json.loads((ROOT / "bootstrap.json").read_text()):
+            path = ROOT / name
+            if path.is_dir():
+                files.extend(sorted(p for p in path.rglob("*") if p.is_file()))
+            else:
+                files.append(path)
         return self.archive(
             "buckmod", {str(p.relative_to(ROOT)): p.read_text() for p in files}
         )
