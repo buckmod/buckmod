@@ -117,7 +117,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See [the starter](../templates/cpp) for a complete workspace.
+detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.1.0) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds

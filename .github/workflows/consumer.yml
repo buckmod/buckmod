@@ -50,6 +50,12 @@ jobs:
           path: cpp_devtools
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: buckmod/buck2-cpp-starter
+          ref: 6d5a980b4bf0a6d86b8d943f75ef14baad8b3ede # v0.1.0
+          path: buck2-cpp-starter
+          persist-credentials: false
       - name: Install DotSlash
         run: |
           curl --fail --location --retry 3 --silent --show-error https://github.com/facebook/dotslash/releases/download/v0.5.9/dotslash-linux-musl.x86_64.tar.gz -o /tmp/dotslash.tar.gz
@@ -75,6 +81,6 @@ jobs:
       - name: Resolve transitive source pins with the standalone launcher
         working-directory: buckmod
         run: python3 -m unittest discover -s tests -p test_sources.py -k recursive_sources -v
-      - name: Exercise Git and registry starters with independent pins
+      - name: Exercise Git and registry dependencies in the standalone starter
         working-directory: buckmod
         run: BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests -v

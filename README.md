@@ -15,35 +15,26 @@ For a short guide to updating locks and diagnosing cell visibility, see the
 
 ## Start a C++ workspace
 
-Use [the C++ starter](docs/workspaces.md#create-a-git-workspace)
-from a checkout of `buckmod/buckmod`. Install Git, Python 3.11+, DotSlash
-and a C++ toolchain. Choose a new directory outside any Buck2 workspace.
+Create a project with [buck2-cpp-starter](https://github.com/buckmod/buck2-cpp-starter).
+Install Git, [uv](https://docs.astral.sh/uv/), DotSlash and a C++ toolchain.
+Choose a new directory outside any Buck2 workspace. Review the template
+before using `--trust`, which allows Copier to run its setup commands.
 
 ```sh
-python3 -m tools.bootstrap ../demo
-cd ../demo
+uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+cd demo
 ./buck2 mod graph
 ./buck2 run //app:app
+./buck2 test //...
 ```
 
-The helper pins the checkout's Git commit in `.buckconfig.d/buckmod` and
-the starter packages in `MODULE.bzl`. Commit the generated project,
-including the lock and command fragment. A normal build uses `./buck2`.
-
-Use [a registry](docs/workspaces.md#select-a-registry) to select packages
-by exact version. Pass `--registry URL` for the catalog starter or
-`--git --registry URL` for Git rules and a private catalog. The registry
-provides a snapshot of package metadata. It never selects the resolver.
-
-```sh
-python3 -m tools.bootstrap ../internal --git --registry "$PRIVATE_URL"
-python3 -m tools.bootstrap ../internal --update
-python3 -m tools.bootstrap ../internal --update --resolver-commit "$COMMIT"
-```
-
-See [workspace updates](docs/workspaces.md#update-a-project) for snapshot
-selection and [the static registry protocol](docs/registry.md) to host an
-index at your own HTTPS endpoint.
+The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2, the
+resolver and the C++ packages. Commit the generated configuration and
+lock with your project. Subsequent checkouts build directly with Buck2.
+Use [a registry](docs/workspaces.md#select-a-registry) to add exact package
+versions alongside Git pins. See [workspace updates](docs/workspaces.md#update-a-project)
+for changing pins and [the static registry protocol](docs/registry.md) to
+host a catalog.
 
 To share a library, give its module a unique name and declare the
 [platform cells its build files use](docs/toolchains.md#share-a-library-through-git).
@@ -322,7 +313,8 @@ publication and the responsibilities of each cell.
 
 [Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
-place `rules_cppm`, `rules_cpp_toolchain` and `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
+place `buck2-cpp-starter` (v0.1.0), `rules_cppm`, `rules_cpp_toolchain` and
+`cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
 The loopback registry builds archives from the checked-out rule trees.

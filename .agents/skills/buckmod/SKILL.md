@@ -77,21 +77,30 @@ sequence on the same resolver revision.
 
 ## Bootstrap or publish
 
-From a [Buckmod checkout](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md),
-run `python3 -m tools.bootstrap ../demo` for Git packages. Add
-`--registry URL` to select exact starter versions from a shared catalog.
-Use `--git --registry URL` for Git rules and a private catalog. The default
-resolver is the checkout's HEAD. Use `--resolver-commit SHA` for another
-full commit available from the official repository.
+Use [buck2-cpp-starter](https://github.com/buckmod/buck2-cpp-starter) for a new C++ workspace.
+Install Git, uv, DotSlash and a C++ toolchain. Review the template before
+granting task execution. Run from the parent of the destination directory.
 
-For a snapshot project, run `python3 -m tools.bootstrap ../demo --update`
-to read the saved registry URL. Use `--snapshot SHA256` for an exact
-snapshot or `--registry URL` to change catalogs. To update only the
-resolver in either project type, run
-`python3 -m tools.bootstrap ../demo --update --resolver-commit SHA`.
-Review and commit the pin, command fragment and lock together.
-Edit `versions.json` for exact starter versions, or `MODULE.bzl` for
-direct source pins. Resolve and check after editing either file.
+```sh
+uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+cd demo
+./buck2 run //app:app
+./buck2 test //...
+```
+
+Pass `--data project_name=calc` to override the directory name. Copier
+resolves Git dependencies, synchronizes commands and verifies the lock.
+Commit the answers file and all three bootstrap and generated fragments.
+For template updates between tags start with a clean checkout, review
+the template and run `uvx copier update --trust`. Check the resulting diff.
+
+For an existing project, run `python3 -m tools.bootstrap ../demo --registry URL`
+from a [Buckmod checkout](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md)
+to attach or change a registry. Keep existing Git pins or change selected
+packages to exact versions in `MODULE.bzl`. Use `--update` to refresh the
+saved registry, `--snapshot SHA256` for a reviewed snapshot, or
+`--resolver-commit SHA` to update the resolver separately. Review and
+commit changed configuration fragments together.
 
 The root registers `rules_cpp_toolchain`, declares `rules_cppm` in
 `deps` and can request `cpp_devtools` in `dev_deps`. Check
@@ -106,7 +115,8 @@ updating `latest.json`. A loopback URL only works on the serving machine.
 The [official registry](https://github.com/buckmod/registry) maintains
 package records, SDK data and its R2 deployment.
 
-Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts,
+Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
+`buck2-cpp-starter` v0.1.0 and the three C++ rule repositories,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
 working trees. Set `BUCK2` to the absolute path of the patched client and
 `BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run

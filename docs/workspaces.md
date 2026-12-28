@@ -1,49 +1,48 @@
 # C++ workspaces
 
-Run the helper from a Git checkout of [Buckmod](../README.md). It copies
-the [C++ template](../templates/cpp), pins the resolver and starter
-packages, synchronizes commands and verifies the lock. The generated
-project owns its configuration.
+The [standalone C++ starter](https://github.com/buckmod/buck2-cpp-starter) owns the application,
+module example, DotSlash launcher and toolchain setup. Buckmod resolves
+dependencies and verifies workspace configuration.
 
 ## Create a Git workspace
 
-Install Python 3.11 or newer, Git, [DotSlash](https://dotslash-cli.com/)
-and a local C++ toolchain. From this checkout, run the following commands
-with a new destination directory. The default uses Clang. The final
-command also requires an installed GCC on Linux.
+Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/)
+and a local C++ toolchain. The default uses Clang with libc++, LLD and
+clang-scan-deps. Run Copier from the parent of a new project directory.
+Review the selected template before granting `--trust`. It runs
+`./buck2 mod resolve`, `./buck/sync-commands` and `./buck2 mod check`.
 
 ```sh
-python3 -m tools.bootstrap ../demo
-cd ../demo
-./buck2 mod graph
+uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+cd demo
 ./buck2 run //app:app
-./buck2 run //app:app -c rules_cppm.compiler=gcc
+./buck2 test //...
 ```
 
-Git is the default. The helper pins the Buckmod checkout's HEAD in
-`.buckconfig.d/buckmod`. This commit must be available from the public
-Buckmod repository. Use `--resolver-commit <full-commit>` to choose another
-published revision. The [starter commits](../templates/git.json) supply
-the three Git pins in `MODULE.bzl`. A Git workspace needs no registry
-checkout or service. DotSlash downloads Buck2 separately.
+The destination directory supplies the module name. Pass
+`--data project_name=calc` to choose another. For a manual review use
+`--skip-tasks` instead of `--trust`, inspect the files and run the
+three setup commands yourself. On Linux, append
+`-c rules_cppm.compiler=gcc` to run or test with GCC.
 
-Commit the generated project, including `.buckconfig.d/buckmod`,
-`MODULE.bzl`, `.buckconfig.d/buckmod-commands` and
-`.buckconfig.d/modules.lock`. A fresh checkout can run
-`./buck2 run //app:app` immediately. To change a dependency, edit its Git
-commit in `MODULE.bzl` and run `./buck2 mod resolve`, then `./buck2 mod check`.
-See [Update a project](#update-a-project) to change the resolver.
+The starter pins the resolver commit in `.buckconfig.d/buckmod` and the
+three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
+launcher, manifest, resolver pin, `.buckconfig.d/buckmod-commands` and
+`.buckconfig.d/modules.lock`. New checkouts build directly. For template
+updates between tags, run `uvx copier update --trust` in a clean Git
+worktree after reviewing the target revision. Check the diff and rerun
+the workspace tests.
 
 Libraries can select `toolchains//:asan` to follow the root project's
-address sanitizer setting. The [toolchains cell](../templates/cpp/buck/toolchains/workspace.bzl)
+address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
 
 ## Manage workspace commands
 
-The [root configuration](../templates/cpp/.buckconfig) registers the `mod`
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/.buckconfig) registers the `mod`
 group so that resolution works in a fresh workspace. The
-[command catalog](../templates/cpp/buck/commands.bzl) maps local provider
-aliases to BXL functions. Both starters pass it to `module(commands = COMMANDS, ...)`.
+[command catalog](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/commands.bzl) maps local provider
+aliases to BXL functions. The starter passes it to `module(commands = COMMANDS, ...)`.
 The root C++ toolchain supplies `cpp explain` through `cxx_rules`. Removing
 `cpp_devtools` from `dev_deps` disables the other C++ commands.
 
@@ -56,7 +55,7 @@ After adding or removing a provider, run the following from the project root.
 ./buck2 cpp --help
 ```
 
-The [sync script](../templates/cpp/buck/sync-commands) stages the output of
+The [sync script](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/sync-commands) stages the output of
 `./buck2 mod commands` outside the configuration directory and replaces
 `.buckconfig.d/buckmod-commands` only after successful generation.
 Commit the fragment and lock. A change to command names alone needs
@@ -92,53 +91,54 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 ## Select a registry
 
-For a shared catalog that contains the starter packages, supply the
-registry base URL. This selects the exact package versions in
-[versions.json](../templates/cpp/versions.json). For a private catalog
-containing only your team's libraries, add `--git` to keep the starter
-packages on Git. Both workspaces can mix direct sources and versions.
+Use the [bootstrap client](../tools/bootstrap.py) from a Buckmod checkout
+with Python 3.11 or newer. The following examples assume the generated
+project is in `../demo`. Run this command to attach a registry.
 
 ```sh
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
-python3 -m tools.bootstrap ../internal --git --registry "$PRIVATE_URL"
 ```
 
-In the second project, add an entry such as `"company": "1"` to `deps` in
-`MODULE.bzl` and run `./buck2 mod resolve` and `./buck2 mod check`.
-The resolver reads the project's registry for this version. The Git pins
-still select the C++ rules. Use one registry per workspace.
+The client verifies the snapshot digest, writes `.buckconfig.d/registry`
+and grants the resolver access to the registry cell. The initial Git
+dependencies remain pinned. Add an exact version such as `"company": "1"`
+to the existing `deps` in `MODULE.bzl` and regenerate the lock. A private catalog
+can contain just your team's libraries. Each workspace uses one registry.
 
-Commit `.buckconfig.d/registry` alongside the resolver pin, lock, command
-fragment and any `versions.json`. The helper prints the snapshot SHA-256.
-To create a project from a reviewed snapshot, add `--snapshot "$SHA256"`.
-See the [registry protocol](registry.md) for hosting and publication.
+To try the official catalog in a fresh example, copy the
+[registry manifest](../examples/registry/MODULE.bzl) and its
+[version list](../examples/registry/versions.json) into the project
+before attaching the registry. This replaces the example manifest.
+For an existing project, edit only the dependencies you want to switch.
+Commit both bootstrap fragments, the updated manifest, any version list,
+the lock and the command registrations.
 
 ## Update a project
 
-Choose one operation per invocation. A plain update reads the saved
-registry URL. Pass a new URL to switch catalogs, a digest to select
-a snapshot directly or a commit to update only the resolver.
+From a Buckmod checkout, refresh the saved registry, change its URL,
+select a specific snapshot or change the resolver commit. Each command
+operates on an existing workspace.
 
 ```sh
 python3 -m tools.bootstrap ../demo --update
-python3 -m tools.bootstrap ../demo --update --registry "$OTHER_URL"
-python3 -m tools.bootstrap ../demo --update --snapshot "$SHA256"
-python3 -m tools.bootstrap ../demo --update --resolver-commit "$COMMIT"
+python3 -m tools.bootstrap ../demo --registry "$OTHER_URL"
+python3 -m tools.bootstrap ../demo --snapshot "$SHA256"
+python3 -m tools.bootstrap ../demo --resolver-commit "$COMMIT"
 ```
 
-Resolver updates work for Git and snapshot projects. Snapshot updates
-leave the resolver pin unchanged. Each operation installs the selected
-pin, resolves dependencies, synchronizes commands and checks the lock.
-On failure the helper restores the previous pin, lock and command fragment.
-Keep builds idle during an update. Project files, dependency selections
-and the launcher stay under project control. Review the generated diff.
+An explicit snapshot bypasses `latest.json`. Use `--registry URL` with
+`--snapshot SHA256` to pin the first snapshot. A resolver update uses a
+full commit from the configured Git origin and keeps the registry pin.
+The client resolves dependencies, synchronizes commands and verifies
+the lock. It restores changed fragments on failure. Keep builds idle
+during an update and review the resulting diff.
 
 ## Build a snapshot project
 
 Install DotSlash, Python and a local Clang toolchain with libc++, LLD,
 clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
 build supporting workspace commands, strict mappings and HTTP archive cells.
-The [root configuration](../templates/cpp/.buckconfig) binds `mod` to the
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/.buckconfig) binds `mod` to the
 bootstrap resolver so it can create the first lock. The lock then makes
 the selected toolchain available to `cpp explain` and loads the root's
 `cpp_devtools` development dependency for editor and check commands.
@@ -154,7 +154,7 @@ cd ../demo
 ./buck2 run //app:app -m release
 ```
 
-Keep the bootstrap pins, root [BUCK](../templates/cpp/BUCK) and lock with
+Keep the bootstrap pins, root [BUCK](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/BUCK) and lock with
 the project. The root package lets Buckmod track the lock as a source
 file. A fresh checkout can build directly from the lock. Run `./buck2 mod check`
 in CI to catch stale settings. The execution platform may load rule cells
@@ -162,8 +162,8 @@ through the root `PACKAGE` during verification. After changing the
 manifest or bootstrap pins, replace the entire lock using the commands
 above. Use a shared base URL for projects checked out on other machines.
 
-On Linux x86-64, copy [the clangup declaration](../templates/clangup.bzl)
-over `../demo/MODULE.bzl` and resolve again to use a pinned Clang
+On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
+over `../demo/MODULE.bzl`, keep the example `versions.json` and resolve again to use a pinned Clang
 from R2. The example still uses host libraries. With the original
 host registration, setting `[rules_cppm] compiler = gcc` in
 `.buckconfig.local` selects the installed GCC toolchain.
@@ -174,14 +174,15 @@ Git workspaces can supply [explicit clangup release records](https://github.com/
 and keep their Git rule pins. The examples in this section use the
 registry snapshot for both package versions and SDK metadata.
 
-On a Linux x86-64 glibc host, install the [SDK declaration](../templates/linux-sdk.bzl)
+On a Linux x86-64 glibc host, install the [SDK declaration](../examples/registry/linux-sdk.bzl)
 in the local example. It pairs the Clang 23.1.8 compiler with target
 libc++ binaries, matching sources and five sysroots. Resolve once and
 select a profile on each build. Run these commands from the Buckmod
 checkout while the local snapshot is served.
 
 ```sh
-cp templates/linux-sdk.bzl ../demo/MODULE.bzl
+cp examples/registry/versions.json ../demo/
+cp examples/registry/linux-sdk.bzl ../demo/MODULE.bzl
 cd ../demo
 ./buck2 mod resolve
 ./buck2 mod check

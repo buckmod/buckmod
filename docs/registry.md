@@ -36,8 +36,8 @@ the archive digest before updating the project. Review the endpoint and
 snapshot before accepting new packages. Package archives can contain
 executable build rules.
 
-The starter pins the resolver in `.buckconfig.d/buckmod`. It stores
-the base URL in `[buckmod] registry` and the immutable archive URL and
+The starter pins the resolver in `.buckconfig.d/buckmod`. The bootstrap client
+stores the base URL in `[buckmod] registry` and the immutable archive URL and
 digest in `[external_cell_registry]`, both in `.buckconfig.d/registry`.
 Only the bootstrap client uses the base URL for discovery. Buck2 loads
 the pinned index as `@registry//:index.json` during version resolution.
@@ -94,9 +94,13 @@ python3 -m registry.publish ../buckmod-registry --sources .. --output dist
 python3 -m http.server 8137 --bind 127.0.0.1 --directory dist
 ```
 
-In another terminal, run the following from the same checkout.
+In another terminal, create a disposable project from the same checkout.
+Replace its example manifest with the registry example before attaching
+the loopback catalog.
 
 ```sh
+uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter ../demo
+cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
 python3 -m tools.bootstrap ../demo --registry http://127.0.0.1:8137
 (cd ../demo && ./buck2 run //app:app)
 ```
@@ -137,7 +141,8 @@ BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py -v
 ```
 
-Use `BUCKMOD_SOURCES` to override the parent of the Git checkouts.
+Check out `buck2-cpp-starter` at v0.1.0 alongside the three rule repositories.
+Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The snapshot tests start a temporary
 loopback server, record archive requests and repeat queries with the

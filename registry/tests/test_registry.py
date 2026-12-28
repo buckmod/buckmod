@@ -12,15 +12,14 @@ import threading
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from registry.protocol import ROOT, config, load, snapshot_key
 from registry.publish import checkout, publish
-from tools.bootstrap import resolver_settings
 
 DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT.parent / "buckmod-registry")).resolve()
-VERSIONS = load(ROOT / "templates/cpp/versions.json")
+EXAMPLES = ROOT / "examples/registry"
+VERSIONS = load(EXAMPLES / "versions.json")
 STARTER = {name: f"{name}@{version}" for name, version in VERSIONS.items()}
 
 
@@ -34,17 +33,58 @@ class Workspace(unittest.TestCase):
         self.origin = "http://127.0.0.1:8137"
 
         self.repo = ROOT
-        git = patch(
-            "tools.bootstrap.git_origin",
-            lambda name: (
-                self.repo if name == "buckmod" else self.sources / name
-            ).as_uri(),
+        self.starter = self.sources / "buck2-cpp-starter"
+
+    def copy_project(self, project, *, catalog=True):
+        # Use the same files as a generated project, excluding local build state.
+        for name in (
+            ".buckconfig",
+            ".clang-format",
+            ".clang-tidy",
+            ".gitignore",
+            "buck2",
+            "BUCK",
+            "PACKAGE",
+            "app",
+            "math",
+            "buck",
+        ):
+            path = self.starter / name
+            if path.is_dir():
+                shutil.copytree(path, project / name)
+            else:
+                project.mkdir(exist_ok=True)
+                shutil.copy2(path, project / name)
+        if catalog:
+            for name in ("MODULE.bzl", "versions.json"):
+                shutil.copyfile(EXAMPLES / name, project / name)
+        else:
+            manifest = (self.starter / "MODULE.bzl").read_text()
+            for name in VERSIONS:
+                manifest = manifest.replace(
+                    f"https://github.com/buckmod/{name}.git",
+                    (self.sources / name).as_uri(),
+                )
+            (project / "MODULE.bzl").write_text(
+                manifest.replace('"buck2-cpp-starter",', '"demo",')
+            )
+
+    def pin_resolver(self, project, *, registry=False):
+        cfg = project / ".buckconfig.d"
+        cfg.mkdir(exist_ok=True)
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True
+        ).strip()
+        mapping = "root,registry" if registry else "root"
+        (cfg / "buckmod").write_text(
+            "[external_cells]\nbuckmod = git\n\n"
+            f"[cell_mappings]\nbuckmod = {mapping}\n\n"
+            "[external_cell_buckmod]\n"
+            f"git_origin = {self.repo.as_uri()}\ncommit_hash = {revision}\n"
         )
-        git.start()
-        self.addCleanup(git.stop)
 
     def install(self, cfg, release):
-        (cfg / "buckmod").write_bytes(resolver_settings(None, True))
+        self.pin_resolver(cfg.parent, registry=True)
         (cfg / "registry").write_text(config(self.origin, release["sha256"]))
 
     def publish(self, root=DATA):
@@ -154,7 +194,7 @@ class Registry(Workspace):
     def test_snapshot_has_no_resolver(self):
         self.serve()
         self.project = self.work / "moved"
-        shutil.copytree(ROOT / "templates/cpp", self.project)
+        self.copy_project(self.project)
         self.addCleanup(self.buck, "kill")
 
         pins = self.publish()
@@ -282,7 +322,7 @@ class Registry(Workspace):
             (sources / repo).symlink_to(self.sources / repo)
         self.sources = sources
         library = sources / "calc"
-        shutil.copytree(ROOT / "templates/cpp", library)
+        self.copy_project(library)
         self.project = library
         cfg = library / ".buckconfig.d"
         cfg.mkdir()
@@ -333,7 +373,7 @@ class Registry(Workspace):
         pins = self.publish(alternate)
         index = self.index(pins)
         self.project = self.work / "consumer"
-        shutil.copytree(ROOT / "templates/cpp", self.project)
+        self.copy_project(self.project)
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         cfg.mkdir()
@@ -359,13 +399,13 @@ class Registry(Workspace):
         pins = self.publish()
         index = self.index(pins)
         self.project = self.work / "demo"
-        shutil.copytree(ROOT / "templates/cpp", self.project)
+        self.copy_project(self.project)
         if os.getenv("BUCKMOD_TEST_R2"):
             self.assertFalse(
                 os.getenv("BUCKMOD_TEST_GCC"),
                 "GCC needs the host toolchain registration",
             )
-            shutil.copyfile(ROOT / "templates/clangup.bzl", self.project / "MODULE.bzl")
+            shutil.copyfile(EXAMPLES / "clangup.bzl", self.project / "MODULE.bzl")
         configs = self.project / ".buckconfig.d"
         configs.mkdir()
         self.install(configs, pins)

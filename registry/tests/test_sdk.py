@@ -8,16 +8,16 @@ import unittest
 
 import test_registry
 
-from registry.protocol import ROOT
-
 
 class SDK(test_registry.Workspace):
     def setUp(self):
         super().setUp()
         self.serve()
         self.project = self.work / "demo"
-        shutil.copytree(ROOT / "templates/cpp", self.project)
-        shutil.copyfile(ROOT / "templates/linux-sdk.bzl", self.project / "MODULE.bzl")
+        self.copy_project(self.project)
+        shutil.copyfile(
+            test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "MODULE.bzl"
+        )
         self.addCleanup(self.buck, "kill")
         self.cfg = self.project / ".buckconfig.d"
         self.cfg.mkdir()

@@ -1,7 +1,6 @@
 """Consumer trust boundaries and independent static registries."""
 
 import json
-from unittest.mock import patch
 
 from test_registry import Workspace
 
@@ -70,14 +69,14 @@ class Protocol(Workspace):
         self.assertEqual(requests, ["/acme/latest.json", "/acme/" + snapshot_key(sha)])
         self.project = self.work / "consumer"
         self.addCleanup(self.buck, "kill")
-        bootstrap(self.project, base, snapshot=sha, git=True)
+        self.copy_project(self.project, catalog=False)
+        self.pin_resolver(self.project)
+        bootstrap(self.project, base, snapshot=sha)
         cfg = self.project / ".buckconfig.d"
         self.assertFalse((self.project / "versions.json").exists())
         manifest = self.project / "MODULE.bzl"
         manifest.write_text(
-            manifest.read_text().replace(
-                'deps = {"rules_cppm"', 'deps = {"company": "1", "rules_cppm"'
-            )
+            manifest.read_text().replace("deps = {", 'deps = {"company": "1",', 1)
         )
         self.buck("mod", "resolve")
         self.buck("mod", "check")
@@ -90,11 +89,3 @@ class Protocol(Workspace):
         self.assertIn("/company.tar.gz", requests)
         self.assertEqual(output.read_text().strip(), "company")
         self.buck("run", "//app:app")
-
-    def test_git_template_is_self_contained(self):
-        with patch("tools.bootstrap.resolve") as resolve:
-            project = self.work / "git"
-            bootstrap(project, resolver_commit="a" * 40)
-        resolve.assert_called_once()
-        self.assertFalse((project / ".buckconfig.d/registry").exists())
-        self.assertIn("a" * 40, (project / ".buckconfig.d/buckmod").read_text())

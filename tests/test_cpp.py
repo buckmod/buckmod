@@ -34,7 +34,7 @@ class CppWorkspace(Workspace):
     def setUp(self):
         super().setUp()
         self.packages = Path(os.environ["BUCKMOD_SOURCES"]).resolve()
-        self.example = ROOT / "templates/cpp"
+        self.example = self.packages / "buck2-cpp-starter"
 
     def rules(self, name, path, **fields):
         return dict(
@@ -117,7 +117,12 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             self.root,
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns(
-                "buck-out", ".buckconfig.*", ".buck2-commands", ".buckmod"
+                ".git",
+                ".github",
+                "buck-out",
+                ".buckconfig.*",
+                ".buck2-commands",
+                ".buckmod",
             ),
         )
 

@@ -1,4 +1,4 @@
-"""Create, update and rebuild an independent workspace."""
+"""Attach snapshots, update pins and rebuild an independent workspace."""
 
 import configparser
 import json
@@ -10,16 +10,24 @@ from unittest.mock import patch
 import test_registry
 
 from registry.protocol import ROOT
-from tools.bootstrap import bootstrap
+from tools.bootstrap import bootstrap, resolve
 
 
 class Bootstrap(test_registry.Workspace):
     def git_workspace(self, project):
-        with patch(
-            "tools.bootstrap.discover",
-            side_effect=AssertionError("unexpected registry"),
-        ):
-            bootstrap(project)
+        self.copy_project(project, catalog=False)
+        self.pin_resolver(project)
+        try:
+            resolve(project)
+        finally:
+            subprocess.run(
+                ["./buck2", "kill"], cwd=project, capture_output=True, check=False
+            )
+
+    def snapshot_workspace(self, project):
+        self.copy_project(project)
+        self.pin_resolver(project)
+        return bootstrap(project, self.origin)
 
     def test_git_cells(self):
         self.project = self.work / "git-consumer"
@@ -56,10 +64,8 @@ class Bootstrap(test_registry.Workspace):
         self.assertNotIn("registry@", graph)
         self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
         self.assertTrue(self.buck("cpp", "compdb", "--target", "root//app:app"))
-        with self.assertRaises(FileExistsError):
+        with self.assertRaisesRegex(ValueError, "--registry"):
             bootstrap(self.project)
-        with self.assertRaisesRegex(ValueError, "registry-backed"):
-            bootstrap(self.project, self.origin, update=True)
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
 
     def test_git_command_lifecycle(self):
@@ -79,9 +85,8 @@ class Bootstrap(test_registry.Workspace):
             self.sync_commands()
         self.assertEqual(fragment.read_bytes(), previous)
         manifest.write_text(
-            "".join(
-                line for line in original.splitlines(True) if "dev_deps =" not in line
-            )
+            original[: original.index("    dev_deps =")]
+            + original[original.index("    toolchains =") :]
         )
         self.buck("mod", "resolve")
         with self.assertRaisesRegex(AssertionError, "Stale workspace command fragment"):
@@ -154,7 +159,10 @@ class Bootstrap(test_registry.Workspace):
         self.publish()
         snapshot = self.work / "snapshot"
         git = self.work / "git"
-        bootstrap(snapshot, self.origin)
+        self.snapshot_workspace(snapshot)
+        self.addCleanup(
+            subprocess.run, ["./buck2", "kill"], cwd=snapshot, capture_output=True
+        )
         self.git_workspace(git)
         self.assertFalse((git / "versions.json").exists())
         versions = json.loads((snapshot / "versions.json").read_text())
@@ -188,25 +196,56 @@ class Bootstrap(test_registry.Workspace):
             )
         self.assertEqual(dict(git_lock["buckmod_versions"]), expected)
 
-    def test_git_guards(self):
+    def test_pin_changes_preserve_unrelated_settings(self):
+        project = self.work / "consumer"
+        self.copy_project(project, catalog=False)
+        self.pin_resolver(project)
+        pin = project / ".buckconfig.d/buckmod"
+        original = pin.read_text()
+        extra = "# Project settings\n[other]\nbuckmod = root\ncommit_hash = original\n"
+        pin.write_text(extra + original)
+        revision = "a" * 40
+        with (
+            patch("tools.bootstrap.discover", return_value=("b" * 64, b"registry")),
+            patch("tools.bootstrap.resolve"),
+        ):
+            bootstrap(project, self.origin)
+            self.assertEqual(
+                pin.read_text(),
+                extra + original.replace("buckmod = root", "buckmod = root,registry"),
+            )
+            bootstrap(project, resolver_commit=revision)
+            self.assertTrue(pin.read_text().startswith(extra))
+            self.assertIn(f"commit_hash = {revision}", pin.read_text())
+            self.assertIn(f"git_origin = {self.repo.as_uri()}", pin.read_text())
+
+    def test_first_attachment_rolls_back(self):
         project = self.work / "invalid"
+        with self.assertRaisesRegex(ValueError, "resolver pin"):
+            bootstrap(project, self.origin)
+        self.copy_project(project, catalog=False)
+        self.pin_resolver(project)
+        cfg = project / ".buckconfig.d"
+        before = (cfg / "buckmod").read_bytes()
         with self.assertRaisesRegex(ValueError, "--registry"):
             bootstrap(project, snapshot="0" * 64)
-        with self.assertRaisesRegex(ValueError, "resolver pin"):
-            bootstrap(project, update=True)
+        with self.assertRaisesRegex(ValueError, "full Git commit"):
+            bootstrap(project, resolver_commit="main")
         with (
+            patch("tools.bootstrap.discover", return_value=("a" * 64, b"candidate")),
             patch("tools.bootstrap.resolve", side_effect=RuntimeError("failed")),
             self.assertRaisesRegex(RuntimeError, "failed"),
         ):
-            bootstrap(project)
-        self.assertFalse(project.exists())
+            bootstrap(project, self.origin)
+        self.assertEqual([p.name for p in cfg.iterdir()], ["buckmod"])
+        self.assertEqual((cfg / "buckmod").read_bytes(), before)
 
     def test_refresh_source_dependency(self):
         self.serve()
         self.publish()
         self.project = self.work / "project"
         self.addCleanup(self.buck, "kill")
-        bootstrap(self.project, self.origin)
+        self.snapshot_workspace(self.project)
         lib = self.project / "lib"
         lib.mkdir()
         (lib / "MODULE.bzl").write_text(
@@ -226,7 +265,7 @@ class Bootstrap(test_registry.Workspace):
                 'overrides = {"lib": local("lib")}, deps = {"lib": "1", "rules_cppm"',
             )
         )
-        bootstrap(self.project, self.origin, update=True)
+        bootstrap(self.project, self.origin)
         self.assertIn("lib@local", self.buck("mod", "graph"))
         self.buck("mod", "check")
         for mode, value in (("debug", "plain"), ("asan", "address")):
@@ -239,25 +278,23 @@ class Bootstrap(test_registry.Workspace):
         self.publish()
         self.project = self.work / "project"
         self.addCleanup(self.buck, "kill")
-        digest = bootstrap(self.project, self.origin)
+        digest = self.snapshot_workspace(self.project)
         cfg = self.project / ".buckconfig.d"
         resolver = (cfg / "buckmod").read_bytes()
         snapshot = self.dist / "snapshots" / (digest + ".tar.gz")
         requests.clear()
-        self.assertEqual(bootstrap(self.project, snapshot=digest, update=True), digest)
+        self.assertEqual(bootstrap(self.project, snapshot=digest), digest)
         self.assertNotIn("/latest.json", requests)
         original_snapshot = snapshot.read_bytes()
         snapshot.write_bytes(b"damaged")
         with self.assertRaisesRegex(ValueError, "snapshot digest"):
-            bootstrap(self.project, self.origin, digest, update=True)
+            bootstrap(self.project, self.origin, digest)
         snapshot.write_bytes(original_snapshot)
         self.buck("run", "//app:app")
         lock = self.project / ".buckconfig.d/modules.lock"
         before = lock.read_bytes()
         owned = self.project / "app/main.cc"
         owned.write_text(owned.read_text() + "// project edit\n")
-        with self.assertRaises(FileExistsError):
-            bootstrap(self.project, self.origin)
         candidate = self.work / "next"
         shutil.copytree(test_registry.DATA / "modules", candidate / "modules")
         extra = candidate / "modules/demo_lib/1/metadata.json"
@@ -281,7 +318,7 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         with self.assertRaises(subprocess.CalledProcessError):
-            bootstrap(self.project, self.origin, update=True)
+            bootstrap(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
         # A conflicting local command fails after both generated files have changed.
         cfg = lock.parent
@@ -296,7 +333,7 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         with self.assertRaises(subprocess.CalledProcessError):
-            bootstrap(self.project, self.origin, update=True)
+            bootstrap(self.project, self.origin)
         local.unlink()
         self.assertEqual(fragment.read_bytes(), commands)
         self.assertEqual(lock.read_bytes(), before)
@@ -306,7 +343,7 @@ class Bootstrap(test_registry.Workspace):
                 'deps = {"rules_cppm"', 'deps = {"demo_lib":"1", "rules_cppm"'
             )
         )
-        self.assertNotEqual(bootstrap(self.project, update=True), digest)
+        self.assertNotEqual(bootstrap(self.project), digest)
         self.assertEqual((cfg / "buckmod").read_bytes(), resolver)
         self.assertIn(b"demo_lib", lock.read_bytes())
         self.assertIn("project edit", owned.read_text())
@@ -349,27 +386,25 @@ class Bootstrap(test_registry.Workspace):
         git("add", ".")
         git("commit", "--no-gpg-sign", "-qm", "Initial resolver")
         self.project = self.work / "demo"
-        bootstrap(self.project, self.origin, resolver_commit=git("rev-parse", "HEAD"))
+        self.snapshot_workspace(self.project)
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         before = {p.name: p.read_bytes() for p in cfg.iterdir()}
         git("commit", "--no-gpg-sign", "--allow-empty", "-qm", "Next resolver")
         revision = git("rev-parse", "HEAD")
         requests.clear()
-        bootstrap(self.project, update=True, resolver_commit=revision)
+        bootstrap(self.project, resolver_commit=revision)
         self.assertNotIn("/latest.json", requests)
         self.assertIn(revision.encode(), (cfg / "buckmod").read_bytes())
         self.assertNotEqual((cfg / "modules.lock").read_bytes(), before["modules.lock"])
         self.assertEqual((cfg / "registry").read_bytes(), before["registry"])
         self.buck("mod", "check")
         with self.assertRaisesRegex(ValueError, "separately"):
-            bootstrap(self.project, self.origin, update=True, resolver_commit=revision)
+            bootstrap(self.project, self.origin, resolver_commit=revision)
         stable = {p.name: p.read_bytes() for p in cfg.iterdir()}
         (self.repo / "commands.bxl").write_text("fail('invalid resolver')")
         git("commit", "--no-gpg-sign", "-qam", "Broken resolver")
         with self.assertRaises(subprocess.CalledProcessError):
-            bootstrap(
-                self.project, update=True, resolver_commit=git("rev-parse", "HEAD")
-            )
+            bootstrap(self.project, resolver_commit=git("rev-parse", "HEAD"))
         self.assertEqual({p.name: p.read_bytes() for p in cfg.iterdir()}, stable)
         self.buck("mod", "check")
