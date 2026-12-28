@@ -13,6 +13,30 @@ and build rules. Each dependency sees the names it imports directly.
 For a short guide to updating locks and diagnosing cell visibility, see the
 [Buckmod skill](.agents/skills/buckmod/SKILL.md).
 
+## Start a C++ workspace
+
+Use [the C++ starter](https://github.com/buckmod/registry#create-a-git-workspace)
+from a checkout of `buckmod/registry`. Install Git, Python 3.11+, DotSlash
+and a C++ toolchain. Choose a new directory outside any Buck2 workspace.
+
+```sh
+python3 -m tools.bootstrap ../demo
+cd ../demo
+./buck2 mod graph
+./buck2 run //app:app
+```
+
+The default pins Buckmod in `.buckconfig.d/buckmod` and the C++ packages
+in `MODULE.bzl` by Git commit. The helper resolves and checks
+`.buckconfig.d/modules.lock`. Commit all three files with the workspace.
+Use `--registry URL` during initialization to select an HTTP snapshot
+instead. Both workflows use the project's `./buck2` launcher.
+
+To share a library, give its module a unique name and declare the
+[platform cells its build files use](docs/toolchains.md#share-a-library-through-git).
+Check the public target from another workspace. A successful lock
+check alone cannot identify missing imports in a library's `PACKAGE`.
+
 ## Run the example
 
 Install [DotSlash](https://dotslash-cli.com/) and run the checked-in

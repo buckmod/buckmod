@@ -49,6 +49,11 @@ manifest = module(
   `["buckmod", "prelude", "toolchains"]`. The resolver's own example uses
   `registry` in place of `buckmod` because the example hosts the resolver.
 
+A Git library's public manifest determines its direct dependencies and
+`platform` imports. In a C++ starter, [declare both platform cells](toolchains.md#share-a-library-through-git)
+so that its `PACKAGE` can load the consuming toolchain. The consuming
+root owns the launcher, command registrations and selected compiler.
+
 A registry maps `name@version` to an object with optional `deps`,
 `dev_deps`, `tags`, `rename` and `use_repo` in the same forms. Rule packages
 can request infrastructure through `"platform": ["prelude", "toolchains"]`.

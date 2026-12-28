@@ -7,6 +7,23 @@ the toolchain alongside ordinary dependencies and gives the root
 exclusive control over registration. Buck2 selects configured targets
 and schedules downloads and compilation.
 
+## Share a library through Git
+
+The [Git starter](https://github.com/buckmod/registry#create-a-git-workspace)
+registers the C++ role in the root. When publishing a library, use a
+unique module name and include `platform = ["prelude", "toolchains"]`
+in `module()`. The library's `PACKAGE` loads `@toolchains//:config.bzl`
+before the guard inside `cpp_config` runs. The BUCK files also need
+their own direct dependency on `rules_cppm`. Keep the standalone
+`toolchains` and `dev_deps` registrations in the same manifest.
+
+For example, if a library declares `module("calc", ...)` and exports
+`//math:math`, add `"calc": git(...)` to the application's `deps` and
+use `calc//math:math` in the importing BUCK target. Resolve and check
+the application lock, then build the importer. A library can use
+`toolchains//:asan` from the starter in a `select` expression. The alias
+keeps the root's constraint labels private.
+
 ## Use direct sources
 
 Place the three checkouts under `vendor/`. Point each cell at the directory

@@ -5,14 +5,12 @@ description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependenci
 
 # Buckmod workspaces
 
-Start at the workspace root. Check `.buckconfig`, optional `.buckconfig.d/registry`,
-`MODULE.bzl` and `.buckconfig.d/modules.lock`. Use the project launcher.
-HTTP archive cells and strict mappings require a compatible Buck2 binary.
-Check `./buck2 mod --help` and the root `[commands]` registrations. With a
-compatible client and Buckmod cell, use `./buck2 mod resolve`, `check`,
-`graph` and `explain NAME`. For the `clangup.1` client use the Python 3
-launcher `./buckmod` from the same resolver revision. The resolver's own
-example also supports `//mod.bxl`.
+For a new C++ project follow [bootstrap](#bootstrap-or-publish). In an
+existing checkout inspect `.buckconfig`, `MODULE.bzl` and
+`.buckconfig.d/modules.lock`. The starter pins the resolver in
+`.buckconfig.d/buckmod` for Git or `.buckconfig.d/registry` for a snapshot.
+Use the project's DotSlash launcher for compatible cell mappings and
+workspace commands. Check the root `[commands]` and `./buck2 mod --help`.
 
 Keep the resolver cell available before the first lock. Register each
 command in the root, including any commands from `dev_deps`. Dependency
@@ -46,7 +44,10 @@ visible aliases. A label accepted by the CLI may still be invisible in a
 BUCK file. Check that cell's direct `deps`, `rename`, `platform` and
 `use_repo` imports. Keep the selected toolchain and `dev_deps` at the root.
 Guard test-only labels in shared Starlark code before declaring rules.
-Top-level loads resolve before those guards.
+Top-level loads resolve before those guards. Libraries using the C++ starter
+need `platform = ["prelude", "toolchains"]` for `PACKAGE` and Prelude.
+Check a real importer in a second workspace. A valid lock can still omit
+a cell used only when Buck2 loads a package.
 
 Use `git(remote, commit=...)`, `archive(url, sha256=..., strip_prefix=...)`
 or `local("libs/name")` from `@buckmod//:defs.bzl` directly in `deps`,
@@ -66,11 +67,17 @@ sequence on the same resolver revision.
 
 ## Bootstrap or publish
 
-For a registry-backed C++ workspace copy all of `buckmod-registry/examples/cpp`, including
-dotfiles. Use the publisher's two verified bootstrap pins. Keep them with
-the declaration and lock. The root registers `rules_cpp_toolchain`, uses
-`rules_cppm` as a direct dependency and can request `cpp_devtools` in
-`dev_deps`. Use `root//` labels in developer queries.
+From a checkout of [buckmod/registry](https://github.com/buckmod/registry#create-a-git-workspace),
+run `python3 -m tools.bootstrap ../demo` with a new destination. The
+default pins Git commits and checks the lock. Use `--registry URL` for
+a published snapshot. Commit the generated project, including its
+bootstrap fragment, manifest and lock. For a library, replace the
+sample name with a unique module name and check the platform imports.
+
+The root registers `rules_cpp_toolchain`, declares `rules_cppm` in
+`deps` and can request `cpp_devtools` in `dev_deps`. Check
+`./buck2 cpp --help` for registered queries. Use `root//` target labels
+and follow the rules-cppm skill for module builds and developer tools.
 
 For local registry testing, follow the registry README. The publisher reads
 committed files at the exact revisions in `bootstrap.json` and
