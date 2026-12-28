@@ -65,7 +65,7 @@ A record marked `"toolchain": "cxx"` requires an explicit root registration.
 A record marked `"dev_only": true` can only be a direct root development
 dependency. Both restrictions apply to extension outputs and local paths.
 Records with `artifacts` supply toolchain inputs. The resolver rejects attempts
-to import them as source cells. The root owns `toolchains`, `extensions`,
+to import them as source cells. The root owns `commands`, `toolchains`, `extensions`,
 `overrides`, `local_paths` and `bootstrap`. Omit these fields from published
 module records.
 
@@ -178,13 +178,20 @@ once for different target platforms or build variants.
 
 Run `./buck2 mod check` to check the root workspace.
 Buckmod evaluates the manifest, registry and extension functions to derive
-the same settings as `:resolve`. It checks three views of that selection.
+the same settings as `:resolve`. It checks the following views of that selection.
 
 | View | What the check catches |
 | --- | --- |
 | Effective configuration | Missing or changed versions, mappings, strict mode, source pins, toolchain roles, artifacts and ordered SDK profiles. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
 | Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cells `buckmod` and `registry` can use this layout. Keep independent project cells outside it. |
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
+| Root `.buckconfig.d/buckmod-commands` | Missing or stale command bindings, edits masked by another layer, and conflicting effective command settings. |
+
+The [command catalog](../README.md#synchronize-optional-commands) belongs
+to the root. Buckmod verifies it separately from the dependency digest.
+The CLI chooses command names from the initial root configuration, before
+applying invocation flags. A `--config-file` passed to BXL cannot introduce
+a new command name for the current invocation.
 
 The file check uses a Buck2 source artifact and a BXL dynamic action.
 Keep a build file at the project root so Buck2 can assign the lock to a

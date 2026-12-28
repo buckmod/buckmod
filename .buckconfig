@@ -30,6 +30,7 @@ prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros
 
 [commands]
 mod.resolve = command root//commands.bxl:resolve
+mod.commands = command root//commands.bxl:commands
 mod.check = command root//commands.bxl:check
 mod.graph = command root//commands.bxl:graph
 mod.explain = command root//commands.bxl:explain

@@ -8,7 +8,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from test_http import NATIVE, ROOT, Workspace
+from test_http import COMMANDS, NATIVE, ROOT, Workspace
 
 
 def tree(directory):
@@ -140,11 +140,18 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
 manifest = module(
     "demo",
+    commands = {{
+        "cpp_devtools": {{"cpp.compdb": "ide.bxl:compdb"}},
+        "cxx_rules": {{"cpp.explain": "explain.bxl:explain"}},
+    }},
     deps = {{"rules_cppm": archive(**{rules!r})}},
     dev_deps = {{"cpp_devtools": archive(**{checks!r})}},
     toolchains = [toolchain("rules_cpp_toolchain", local("compiler"))],
 )
 """)
+        config = self.root / ".buckconfig"
+        config.write_text(config.read_text().partition("[commands]")[0] + COMMANDS)
+        (cfg / "buckmod-commands").write_text(self.run_mod("commands"))
         self.run_mod("resolve")
         self.run_mod("check")
         settings = configparser.ConfigParser(interpolation=None)

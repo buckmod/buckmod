@@ -12,9 +12,11 @@ existing checkout inspect `.buckconfig`, `MODULE.bzl` and
 Use the project's DotSlash launcher for compatible cell mappings and
 workspace commands. Check the root `[commands]` and `./buck2 mod --help`.
 
-Keep the resolver cell available before the first lock. Register each
-command in the root, including any commands from `dev_deps`. Dependency
-registrations apply only in that project's own workspace. Grant only
+Keep the resolver cell available before the first lock. Keep the
+bootstrap `mod` group in the root configuration. For optional tools,
+inspect the root manifest's `commands` catalog, keyed by local direct
+dependency aliases or toolchain roles such as `cxx_rules`. Dependency
+registrations apply only in their own workspaces. Grant only
 `mod.resolve` the `.buckconfig.d/modules.lock` output. Ignore
 `/.buck2-commands/` in Git and keep it readable by Buck2. See
 [workspace commands](../../../README.md#workspace-commands).
@@ -30,6 +32,13 @@ overlay merges keys and can preserve removed cells.
 ./buck2 mod resolve
 ./buck2 mod check
 ```
+
+When command names or providers change, run `./buck2 mod commands` after
+resolution and before checking. Capture stdout in a temporary file outside
+`.buckconfig.d`, then replace `.buckconfig.d/buckmod-commands` on success.
+Review and commit that fragment. The next CLI invocation picks it up.
+Use leaf help to verify the BXL function. See
+[command synchronization](../../../README.md#synchronize-optional-commands).
 
 Registry-only projects can also use `./buck2 bxl buckmod//mod.bxl:resolve`
 to print a complete replacement lock and `:check` to verify it.

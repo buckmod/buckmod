@@ -185,6 +185,7 @@ root `.buckconfig` and add `/.buck2-commands/` to `.gitignore`.
 [commands]
 mod.resolve = command buckmod//commands.bxl:resolve
 mod.check = command buckmod//commands.bxl:check
+mod.commands = command buckmod//commands.bxl:commands
 mod.graph = command buckmod//commands.bxl:graph
 mod.explain = command buckmod//commands.bxl:explain
 
@@ -200,26 +201,66 @@ mod.resolve = .buckconfig.d/modules.lock
 ./buck2 mod explain calc
 ```
 
-The root decides which commands to expose. Dependencies can publish the
-same `.buckconfig` they use for development. Their command names, output
-registrations and private development dependencies stay local to their
-own workspaces. To override a command locally, set the same key under
-`[commands]` in the root `.buckconfig.local`. The client accepts lock
-output paths only from root configuration and skips generated `*.lock`
-files when looking up registrations.
+The root keeps the `mod` group and its single output grant available
+before the first lock. The client reads the command table before BXL
+runs. It ignores registrations from `*.lock` files and dependency
+workspaces. Keep other permanent project commands in the root configuration.
 
-For tools needed after resolution, declare the provider in the root
-`dev_deps` and bind its BXL functions in the same `[commands]` section.
-For example, a project using `cpp_devtools` can add
+### Synchronize optional commands
 
-```ini
-cpp.compdb = cpp_devtools//ide.bxl:compdb
-cpp.check = cpp_devtools//check.bxl:all
+Use the root `module()` declaration to associate command names with their
+providers. A catalog entry activates when the provider is a direct
+`deps` or `dev_deps` alias, or a registered toolchain alias such as
+`cxx_rules`. With `rename`, use the local alias. The catalog can stay in
+a project-owned Starlark file while the root adds or removes tools.
+
+```python
+commands = {
+    "cxx_rules": {"cpp.explain": "explain.bxl:explain"},
+    "cpp_devtools": {
+        "cpp.compdb": "ide.bxl:compdb",
+        "cpp.ci": "check.bxl:ci",
+    },
+},
 ```
 
+Pass this argument to `module(...)`. Choose a group distinct from Buck2
+built-ins, their aliases and `mod`. Each value names an ordinary BXL
+function relative to its provider. Only the root selects these functions.
+A library's own commands stay private when another workspace imports it.
+
+Run `./buck2 mod resolve` after dependency changes. When adding or removing
+commands or their providers, also replace the complete command fragment.
+Run these commands from the workspace root. Buck2 reads every file in
+`.buckconfig.d`, so stage the result outside that directory.
+
 ```sh
+(
+    set -e
+    tmp=$(mktemp .buckmod-commands.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    ./buck2 mod commands > "$tmp"
+    mv "$tmp" .buckconfig.d/buckmod-commands
+    ./buck2 mod check
+)
+```
+
+Review and commit `.buckconfig.d/buckmod-commands` with the manifest and
+lock. The next invocation sees the new names in help and completion.
+Removing a provider drops its commands from the generated fragment.
+Changing only an implementation revision keeps the same registration
+when the alias and function names stay the same. Command-only edits
+leave the dependency lock unchanged.
+
+`mod check` verifies the fragment bytes and active settings, including
+conflicting local overrides and unexpected output grants. It leaves BXL
+loading to the client. Use leaf help to check that a provider exports
+the named function.
+
+```sh
+./buck2 cpp compdb --help
 ./buck2 cpp compdb -m release --target root//app:app --source-only true
-./buck2 cpp check --target root//app:app
+./buck2 cpp ci --target root//app:app --deps true
 ```
 
 Group help and shell completion use local registrations. A direct BXL
@@ -233,7 +274,8 @@ and [loading boundaries](docs/resolution.md#loading-boundaries).
 | Workspace command | Result |
 | --- | --- |
 | `./buck2 mod resolve` | Replace the lock if its contents changed. |
-| `./buck2 mod check` | Verify the complete lock file, effective settings and registered cells. |
+| `./buck2 mod check` | Verify the lock, command fragment, effective settings and registered cells. |
+| `./buck2 mod commands` | Print the complete root command fragment for the selected providers. |
 | `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
@@ -244,7 +286,7 @@ command protocol v2. For older clients use the Python 3
 `./buck2` by default and accepts a `BUCK2` executable override.
 Registry-only projects can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
-The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
+The corresponding BXL commands are `:check`, `:commands`, `:graph` and `:explain -- --name calc`.
 
 Run `./buck2 mod check` in CI before building, with the same configuration overrides
 as the build. It recomputes the graph and compares the entire file with

@@ -3,14 +3,27 @@
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
+load("//internal:workspace.bzl", "fragment", "registrations", "validate_catalog")
 
+_COMMANDS = "root//.buckconfig.d/buckmod-commands"
+_SYNC = "Regenerate .buckconfig.d/buckmod-commands with ./buck2 mod commands."
 _LOCK = "root//.buckconfig.d/modules.lock"
 _REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
 
-def _verify_impl(bxl_ctx, expected, lock, checked):
+# Buck2 exposes read_root_config during loading, before BXL analysis starts.
+validate_catalog(manifest.commands)
+_ACTIVE = {
+    key: (read_root_config("commands", key), read_root_config("command_outputs", key))
+    for entries in manifest.commands.values()
+    for key in entries
+}
+
+def _verify_impl(bxl_ctx, expected, lock, commands, contents, checked):
     error = file_mismatch(expected, lock.read_string())
     if error:
         fail(error + ". " + _REPAIR)
+    if commands != None and commands.read_string() != contents:
+        fail("Stale workspace command fragment. " + _SYNC)
     bxl_ctx.bxl_actions().actions.write(checked, "ok\n")
     return []
 
@@ -19,11 +32,13 @@ _verify = bxl.dynamic_actions(
     attrs = {
         "expected": dynattrs.value(str),
         "lock": dynattrs.artifact_value(),
+        "commands": dynattrs.option(dynattrs.artifact_value()),
+        "contents": dynattrs.value(str),
         "checked": dynattrs.output(),
     },
 )
 
-def _check(ctx, config, state):
+def _check(ctx, config, state, entries):
     if not ctx.fs.exists(_LOCK):
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
     error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root())
@@ -32,9 +47,21 @@ def _check(ctx, config, state):
 
     # Read the file as a tracked input even when a configuration layer masks its contents.
     lock = ctx.fs.source(_LOCK)
+    commands = ctx.fs.source(_COMMANDS) if ctx.fs.exists(_COMMANDS) else None
+    if entries and commands == None:
+        fail("Missing workspace command fragment. " + _SYNC)
+    for key, active in _ACTIVE.items():
+        if active != (entries.get(key), None):
+            fail("Stale workspace command fragment or conflicting [commands] " + key + ". " + _SYNC + " Check root overrides.")
     actions = ctx.bxl_actions().actions
     checked = actions.declare_output("checked")
-    actions.dynamic_output_new(_verify(expected = render(config) + "\n", lock = lock, checked = checked.as_output()))
+    actions.dynamic_output_new(_verify(
+        expected = render(config) + "\n",
+        lock = lock,
+        commands = commands,
+        contents = fragment(entries) + "\n",
+        checked = checked.as_output(),
+    ))
     ctx.output.stream("Module lock matches the selected graph", wait_on = [ctx.output.ensure(checked)])
 
 def _edges(nodes, names):
@@ -80,8 +107,10 @@ def run(ctx, command, state, index, records = None):
         return graph
     if command == "resolve":
         ctx.output.print(render(sections(manifest, graph)))
+    elif command == "commands":
+        ctx.output.print(fragment(registrations(manifest, graph)))
     elif command == "check":
-        _check(ctx, sections(manifest, graph), state)
+        _check(ctx, sections(manifest, graph), state, registrations(manifest, graph))
     elif command == "graph":
         _graph(ctx, graph)
     elif command == "explain":

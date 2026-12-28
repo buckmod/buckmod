@@ -18,6 +18,7 @@ BUCK = Path(os.environ.get("BUCK2", ROOT / "buck2")).resolve()
 NATIVE = os.environ.get("BUCKMOD_TEST_COMMANDS") == "1"
 COMMANDS = """[commands]
 mod.resolve = command buckmod//commands.bxl:resolve
+mod.commands = command buckmod//commands.bxl:commands
 mod.check = command buckmod//commands.bxl:check
 mod.graph = command buckmod//commands.bxl:graph
 mod.explain = command buckmod//commands.bxl:explain

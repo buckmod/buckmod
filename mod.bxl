@@ -14,5 +14,6 @@ def _command(command):
 
 resolve = _command("resolve")
 check = _command("check")
+commands = _command("commands")
 graph = _command("graph")
 explain = _command("explain")
