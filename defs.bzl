@@ -1,24 +1,23 @@
 """Workspace declarations and the public metadata read from source modules."""
 
-def git_override(*, remote, commit):
+def git(remote, *, commit):
     """Select a Git tree at an immutable commit."""
-    return struct(source = {"git": remote, "commit": commit})
+    return {"git": remote, "commit": commit}
 
-def archive_override(*, url, sha256, strip_prefix = None):
+def archive(url, *, sha256, strip_prefix = None):
     """Select a pinned HTTP archive."""
     source = {"url": url, "sha256": sha256}
     if strip_prefix != None:
         source["strip_prefix"] = strip_prefix
-    return struct(source = source)
+    return source
 
-def local_path_override(path):
+def local(path):
     """Read both sources and module metadata from a working tree."""
-    return struct(source = {"path": path})
+    return {"path": path}
 
-
-def toolchain(name, version, *, implementation = None, inputs = {}, revision = "1"):
-    """Request a registry rule package and optionally resolve its artifact inputs."""
-    return struct(name = name, version = version, implementation = implementation, inputs = inputs, revision = revision)
+def toolchain(name, version, *, implementation = None, inputs = {}, revision = "1", releases = None):
+    """Request a rule package and optionally resolve its artifact inputs."""
+    return struct(name = name, version = version, implementation = implementation, inputs = inputs, revision = revision, releases = releases)
 
 def extension(*, version, implementation):
     """Register a statically loaded function and its lock input version."""
@@ -42,6 +41,7 @@ def _sorted(d: dict):
 def module(
         name,
         *,
+        version = None,
         deps = {},
         dev_deps = {},
         toolchains = [],
@@ -56,18 +56,11 @@ def module(
         dev_only = False,
         toolchain_role = None):
     """Declare exact dependencies and root policy. Each dependency names one cell."""
-    sources = {}
-    versions = {}
-    for key, value in sorted(overrides.items()):
-        if type(value) == "struct" and hasattr(value, "source"):
-            sources[key] = value.source
-        else:
-            versions[key] = value
     fields = dict(
         name = name,
         deps = _sorted(deps),
         dev_deps = _sorted(dev_deps),
-        overrides = versions,
+        overrides = _sorted(overrides),
         local_paths = _sorted(local_paths),
         tags = _sorted(tags),
         use_repo = _sorted(use_repo),
@@ -77,20 +70,28 @@ def module(
     # A consumer reads only the public projection. Development policy stays local.
     public = {k: fields[k] for k in ["deps", "rename", "tags", "use_repo"]}
     public.update(platform = platform, dev_only = dev_only)
+    if version != None:
+        public["version"] = version
     if toolchain_role != None:
         public["toolchain"] = toolchain_role
     inputs = struct(
         fields = fields,
         extensions = {k: extensions[k].version for k in sorted(extensions)},
-        toolchains = [(t.name, t.version, t.revision, t.inputs) for t in toolchains],
-        registry = _REGISTRY,
+        toolchains = [
+            (t.name, t.version, t.revision, t.inputs) if t.releases == None else
+            (t.name, t.version, t.revision, t.inputs, t.releases)
+            for t in toolchains
+        ],
         resolver = _RESOLVER,
     )
-    digest = sha256(json.encode([inputs, sources] if sources else inputs))
+    digest = sha256(json.encode(inputs))
+    requirements = deps | dev_deps | {tc.name: tc.version for tc in toolchains}
+    sources = {k: v for k, v in (requirements | overrides).items() if type(v) == "dict"}
     return struct(
         toolchains = toolchains,
         extensions = extensions,
         digest = digest,
+        registry_pin = _REGISTRY,
         sources = sources,
         public = public,
         **fields

@@ -5,7 +5,7 @@ description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependenci
 
 # Buckmod workspaces
 
-Start at the workspace root. Check `.buckconfig`, `.buckconfig.d/registry`,
+Start at the workspace root. Check `.buckconfig`, optional `.buckconfig.d/registry`,
 `MODULE.bzl` and `.buckconfig.d/modules.lock`. Use the project launcher.
 HTTP archive cells and strict mappings require a compatible Buck2 binary.
 Check `./buck2 mod --help` and the root `[commands]` registrations. With a
@@ -48,21 +48,25 @@ BUCK file. Check that cell's direct `deps`, `rename`, `platform` and
 Guard test-only labels in shared Starlark code before declaring rules.
 Top-level loads resolve before those guards.
 
-For unpublished modules use root `overrides` with `git_override(remote=..., commit=...)`,
-`archive_override(url=..., sha256=..., strip_prefix=...)` or
-`local_path_override("libs/name")` from `@buckmod//:defs.bzl`.
-Pin every unpublished transitive source at the root. Each tree needs a
-matching `manifest = module(...)` in `MODULE.bzl`. Declare infrastructure
-imports in `platform`. For local edits retaining registry edges, use
-`local_paths` instead. Keep local paths project-relative.
-Use the launcher for all four commands with source overrides. It stages
-temporary cells, preserves the existing lock on failure and checks the
-original build configuration. A workspace using only direct sources can
-omit the registry cell and map `buckmod = root` under `[cell_mappings]`.
+Use `git(remote, commit=...)`, `archive(url, sha256=..., strip_prefix=...)`
+or `local("libs/name")` from `@buckmod//:defs.bzl` directly in `deps`,
+`dev_deps` and toolchain registrations. A string requests an exact version.
+Each source tree needs a matching `manifest = module(...)` in `MODULE.bzl`.
+A direct source can satisfy an exact version if its manifest declares that
+version. Use root `overrides` for graph-wide replacements. Confirm transitive
+local paths and file Git origins at the root. Keep local paths project-relative.
+Use `local_paths` to keep a registry record's edges while editing its files.
+
+A source-only workspace can omit the registry cell and map `buckmod = root`.
+The root can pass explicit clangup release records via `releases`. See
+[direct toolchains](../../../docs/toolchains.md#use-direct-sources). For
+newly discovered transitive Git and HTTP cells use a protocol v2 launcher
+or the matching `./buckmod` script on older clients. Keep the whole command
+sequence on the same resolver revision.
 
 ## Bootstrap or publish
 
-For a C++ workspace copy all of `buckmod-registry/examples/cpp`, including
+For a registry-backed C++ workspace copy all of `buckmod-registry/examples/cpp`, including
 dotfiles. Use the publisher's two verified bootstrap pins. Keep them with
 the declaration and lock. The root registers `rules_cpp_toolchain`, uses
 `rules_cppm` as a direct dependency and can request `cpp_devtools` in
@@ -81,3 +85,10 @@ working trees. Set `BUCK2` to the absolute path of the patched client and
 `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests`
 in the registry for pinned packages. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.
+
+Register native commands through `buckmod//commands.bxl`. Use the role alias
+`cxx_rules` in workspace adapters and for `cpp explain`. Only the root
+registers implementations. Each official Git repository is a complete cell.
+For a native package set `"manifest": true` in the pinned registry record.
+The publisher reads public edges from that commit. Run native recursion
+tests with a protocol v2 client before changing either bootstrap pin.

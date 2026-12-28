@@ -1,56 +1,31 @@
-"""Prepare a disposable cell table for lazy manifest evaluation."""
+"""Prepare a disposable cell table for source manifest evaluation."""
 
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:lock.bzl", "active_config", "external", "render")
 load("//internal:validate.bzl", "check_root")
 
 _ACTIVE = active_config()
-_ENTRY = """load("@%s//:MODULE.bzl", "manifest")
-write_package_value("buckmod.metadata", {"name": manifest.name, "public": manifest.public})
-"""
 
-def source_loads(names, imports):
+def snapshot(state, sources, names):
+    """Expose only the manifest imports needed by the current discovery round."""
+    stage = state["stage"]
+    mounts = {"_bm_meta": stage + "/metadata"}
+    mappings = {"buckmod": "root,_bm_meta"}
+    config = {"cells": mounts, "cell_mappings": mappings, "external_cells": {}}
+    # Each local directory must have one canonical name. Move previous
+    # managed mounts aside in the request, keeping their old aliases valid.
+    for name in state.get("retired", []):
+        mounts[name] = stage + "/retired/" + name
+        config["external_cells"][name] = "disabled"
+    imports = []
     loads = []
     records = []
-    for i, name in enumerate(sorted(names)):
-        key = "m" + str(i)
-        loads.append('load("@%s//:MODULE.bzl", %s = "manifest")' % (imports[name], key))
-        records.append('    "%s": {"name": %s.name, "public": %s.public},' % (name, key, key))
-    return "\n".join(loads + ["records = {"] + records + ["}", ""])
-
-def _files(ctx, stage, check):
-    error = check_root(manifest)
-    if error:
-        fail(error)
-    cells = ctx.audit().cell()
-    if not manifest.sources and "registry" in cells:
-        return {}
-    # PACKAGE evaluation inherits the workspace PACKAGE across cell boundaries.
-    # Its toolchain imports may depend on the very lock we are about to create.
-    lazy = not (ctx.fs.exists("root//PACKAGE") or ctx.fs.exists("root//BUCK_TREE"))
-    state = {"digest": manifest.digest, "lazy": lazy}
-    if check:
-        # Temporary mappings must not hide conflicts in the build configuration.
-        state.update(config = _ACTIVE, cells = cells)
-    for name in cells:
-        if name.startswith("_bm_"):
-            fail("Cell name reserved for discovery: " + name)
-    files = {}
-    mounts = {"_bm_meta": stage + "/metadata"}
-    mappings = {"buckmod": "root,registry,_bm_meta"}
-    config = {
-        "cells": mounts,
-        "cell_mappings": mappings,
-        "external_cells": {},
-    }
-    if "registry" not in cells:
-        mounts["registry"] = stage + "/registry"
-        files["registry/index.json"] = "{}"
-
-    imports = {}
-    for name, source in manifest.sources.items():
+    if state["registry"]:
+        imports.append("registry")
+    if state["read_index"]:
+        loads.append('load("@registry//:index.json", _index = "value")')
+    for name, source in sorted(sources.items()):
         if "path" in source:
-            # Buck2 requires each local directory to have a single canonical name.
             cell = name
             mounts[cell] = source["path"]
             config["external_cells"][cell] = "disabled"
@@ -58,57 +33,46 @@ def _files(ctx, stage, check):
             cell = "_bm_src_" + name
             mounts[cell] = stage + "/sources/" + name
             external(config, cell, source)
-        mappings[cell] = "buckmod"
-        imports[name] = cell
-        if lazy:
-            files["metadata/entries/" + name + "/PACKAGE"] = _ENTRY % cell
+        # A local compiler cell also serves the execution platform during lock checks.
+        active = state.get("config", {}).get("cell_mappings", {}).get(cell)
+        mappings[cell] = active + ",buckmod" if active else "buckmod"
+        imports.append(cell)
+        if name in names:
+            key = "m" + str(len(records))
+            loads.append('load("@%s//:MODULE.bzl", %s = "manifest")' % (cell, key))
+            records.append('    "%s": {"name": %s.name, "public": %s.public},' % (name, key, key))
+    mappings["_bm_meta"] = ",".join(imports)
+    index = "_index" if state["read_index"] else ("None" if state["registry"] else "{}")
+    lines = loads + ["index = " + index, "records = {"] + records + ["}", ""]
+    return {
+        "metadata/state.json": json.encode(state | {"sources": sources}),
+        "metadata/records.bzl": "\n".join(lines),
+        "config": render(config) + "\n",
+    }
+
+def discovery(ctx, stage, check, version = 2):
+    error = check_root(manifest)
+    if error:
+        fail(error)
+    cells = ctx.audit().cell()
+    registry = "registry" in cells
+    sources = manifest.sources
+    if registry and "buckmod" not in cells and not sources:
+        return {}
+    state = {"digest": manifest.digest, "stage": stage, "registry": registry, "read_index": False, "version": version}
+    if not check:
+        # A local checkout may move, change names or replace an archive.
+        paths = {s["path"]: n for n, s in sources.items() if "path" in s}
+        state["retired"] = sorted([
+            name
+            for name, path in _ACTIVE["cells"].items()
+            if path in paths and paths[path] != name and name not in paths.values()
+        ])
+    if check:
+        # Temporary mappings must not hide conflicts in the build configuration.
+        state.update(config = _ACTIVE, cells = cells)
+    for name in cells:
+        if name.startswith("_bm_"):
+            fail("Cell name reserved for discovery: " + name)
     direct = list(manifest.deps) + list(manifest.dev_deps) + [t.name for t in manifest.toolchains]
-    first = [n for n in imports if n in direct] if not lazy else []
-    state["imports"] = imports
-    files["metadata/state.json"] = json.encode(state)
-    files["metadata/records.bzl"] = source_loads(first, imports)
-    mappings["_bm_meta"] = ",".join(imports.values())
-    files["config"] = render(config) + "\n"
-    # An action would analyze the execution platform before its toolchain exists.
-    return files
-
-def _prepare(ctx):
-    stage = ctx.cli_args.stage
-    if not stage.startswith(".buckmod-") or not stage[len(".buckmod-"):].replace("_", "0").isalnum():
-        fail("Expected a temporary directory under the workspace root")
-    ctx.output.print_json(_files(ctx, stage, ctx.cli_args.check))
-
-prepare = bxl_main(impl = _prepare, cli_args = {
-    "stage": cli_args.string(),
-    "check": cli_args.bool(default = False),
-})
-
-def _command(command):
-    def plan(ctx):
-        argv = ctx.cli_args.request["argv"]
-        args = []
-        if command == "explain":
-            if len(argv) == 2 and argv[0] == "--name":
-                argv = argv[1:]
-            if len(argv) != 1 or argv[0].startswith("-"):
-                fail("Usage: buck2 mod explain NAME")
-            args = ["--name", argv[0]]
-        elif argv:
-            fail("Unexpected arguments for mod " + command)
-        files = _files(ctx, "__BUCK2_STAGE__", command == "check")
-        if files:
-            args = ["--command", command, "--client", "true"] + args
-        ctx.output.print_json({
-            "version": 1,
-            "bxl": "//internal/staged.bxl:dispatch" if files else "//mod.bxl:" + command,
-            "args": args,
-            "files": files,
-            "expect": "# Generated by Buckmod." if command == "resolve" else None,
-        })
-
-    return bxl_main(impl = plan, cli_args = {"request": cli_args.json()})
-
-resolve = _command("resolve")
-check = _command("check")
-graph = _command("graph")
-explain = _command("explain")
+    return snapshot(state, sources, direct)

@@ -1,4 +1,4 @@
-"""Resolve root registrations against the same registry snapshot as source cells."""
+"""Resolve root registrations against explicit or registry-provided artifact records."""
 
 load(":validate.bzl", "archive_error", "check_deps")
 
@@ -42,11 +42,12 @@ def registrations(toolchains, nodes, index):
     selected = {}
     if not toolchains:
         return selected
-    catalog = {k: v["artifacts"] for k, v in index.items() if type(v) == "dict" and type(v.get("artifacts")) == "dict"}
     for tc in toolchains:
         role = nodes[tc.name].entry["toolchain"]
-        if role in selected:
-            return "Multiple toolchains provide " + role
+        releases = index if tc.releases == None else tc.releases
+        if type(releases) != "dict":
+            return "Expected artifact release records for " + tc.name
+        catalog = {k: v["artifacts"] for k, v in releases.items() if type(v) == "dict" and type(v.get("artifacts")) == "dict"}
         plan = _plan(tc, catalog, role)
         if type(plan) == "string":
             return tc.name + ": " + plan

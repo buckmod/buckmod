@@ -2,3 +2,5 @@
 /.buckconfig.local
 /modules.lock.tmp
 /.buck2-commands/
+
+__pycache__/

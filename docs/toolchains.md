@@ -3,11 +3,56 @@
 A library needs a compiler when developed on its own. When another
 workspace imports that library, its objects and module interfaces must
 use the consuming workspace's configuration. Buckmod therefore resolves
-the toolchain implementation through the registry and gives the root
+the toolchain alongside ordinary dependencies and gives the root
 exclusive control over registration. Buck2 selects configured targets
 and schedules downloads and compilation.
 
-## Register a toolchain
+## Use direct sources
+
+Place the three checkouts under `vendor/`. Point each cell at the directory
+containing its public `MODULE.bzl`. A pinned archive can select the same
+directory using `strip_prefix`. Keep the root configuration and toolchain
+files described below. Map `buckmod = root` in `[cell_mappings]`.
+
+```python
+load("@buckmod//:defs.bzl", "local", "module", "toolchain")
+
+manifest = module(
+    "app",
+    deps = {"rules_cppm": local("vendor/rules_cppm")},
+    dev_deps = {"cpp_devtools": local("vendor/cpp_devtools")},
+    toolchains = [toolchain("rules_cpp_toolchain", local("vendor/rules_cpp_toolchain"))],
+)
+```
+
+The compiler and query cells require the same `rules_cppm` version. The
+direct source declares that version and supplies the shared providers.
+The installed compiler is the default. To pin a Linux SDK directly, use
+the release converter from the Buckmod checkout and keep the resulting
+file at the project root.
+
+```sh
+python3 tools/buckmod/tools/clangup_index.py clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 > releases.json
+```
+
+Load `load("//:releases.json", releases = "value")` and
+`load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")` at the top
+of the manifest. Replace the compiler registration with the following
+expression. Explicit records supply the entire catalog for that registration.
+Commit them alongside the lock. Buck2 fetches the selected artifacts on demand.
+
+```python
+clangup(
+    rules = local("vendor/rules_cpp_toolchain"),
+    releases = releases,
+    compiler = "clang@23.1.8-1",
+    runtime = "libcxx@23.1.8-1",
+    host = "x86_64-unknown-linux-gnu",
+    targets = {"host": sdk("x86_64-unknown-linux-gnu", "el7@2026.12.1-1")},
+)
+```
+
+## Register a toolchain from a registry
 
 The root maps `toolchains` to a project directory, for example
 `buck/toolchains`. Keep the resolver, registry and Prelude definitions from
@@ -20,9 +65,9 @@ load("@buckmod//:defs.bzl", "module", "toolchain")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.8.0", "calc": "1"},
-    dev_deps = {"cpp_devtools": "1"},
-    toolchains = [toolchain("rules_cpp_toolchain", "1")],
+    deps = {"rules_cppm": "0.9.0", "calc": "1"},
+    dev_deps = {"cpp_devtools": "2"},
+    toolchains = [toolchain("rules_cpp_toolchain", "2")],
 )
 ```
 
@@ -32,10 +77,10 @@ the compiler, library and developer tools.
 
 | Record | Additional fields |
 | --- | --- |
-| `rules_cppm@0.8.0` | `"platform": ["prelude", "toolchains"]` |
-| `rules_cpp_toolchain@1` | `"toolchain": "cxx", "deps": {"rules_cppm": "0.8.0"}, "platform": ["prelude", "toolchains"]` |
-| `calc@1` | `"deps": {"rules_cppm": "0.8.0"}, "platform": ["prelude", "toolchains"]` |
-| `cpp_devtools@1` | `"dev_only": true, "deps": {"rules_cppm": "0.8.0"}, "platform": ["prelude", "toolchains"]` |
+| `rules_cppm@0.9.0` | `"platform": ["prelude", "toolchains"]` |
+| `rules_cpp_toolchain@2` | `"toolchain": "cxx", "deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
+| `calc@1` | `"deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
+| `cpp_devtools@2` | `"dev_only": true, "deps": {"rules_cppm": "0.9.0"}, "platform": ["prelude", "toolchains"]` |
 
 The resolver rejects two implementations of the same role. A project
 can register distinct roles together. `toolchains//` sees the root,
@@ -44,17 +89,16 @@ own declared dependencies. The root can use `local_paths` for an
 implementation under development. Its registry record still determines
 the role and dependency edges.
 
-A rule author can use a separate root name such as `compiler_dev` and
-`local_paths = {"rules_cpp_toolchain": "rules"}` to test a working tree.
-The development root registers the local compiler in `toolchains`.
-Use `deps` for a local `rules_cppm` or `dev_deps` for a local
-`cpp_devtools`. Publish the rule directory as the cell root. Keep the
-workspace name distinct from the package under test so it cannot depend
-on itself.
+The root and the toolchains cell import each implementation under
+`<role>_rules`. For example, `@cxx_rules//toolchains:defs.bzl` provides
+`cpp_toolchains`. An alternative implementation also provides the config
+and platform functions loaded by the starter and the `explain.bxl:explain`
+query. For a pinned SDK pass `module_name` to `clangup()` to select
+another package with that interface. Aliases are unique within each cell.
 
-The registry publishes three independent cell roots. They are
-`rules_cpp_toolchain/rules/`, `rules_cppm/rules/` and `cpp_devtools/bxl/`
-in sibling checkouts. The application owns `buck/config`, `buck/toolchains`,
+Each official package uses its repository root as the cell root.
+Git, HTTP archives and local checkouts can supply the same rules.
+The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
 detector. See `examples/cpp` in `buckmod-registry` for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
@@ -103,9 +147,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.8.0"},
+    deps = {"rules_cppm": "0.9.0"},
     toolchains = [clangup(
-        rules = "1",
+        rules = "2",
         compiler = "clang@23.1.8-1",
         host = "x86_64-unknown-linux-gnu",
     )],
@@ -126,9 +170,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
 host = "x86_64-unknown-linux-gnu"
 manifest = module(
     "app",
-    deps = {"rules_cppm": "0.8.0", "calc": "1"},
+    deps = {"rules_cppm": "0.9.0", "calc": "1"},
     toolchains = [clangup(
-        rules = "1",
+        rules = "2",
         host = host,
         compiler = "clang@23.1.8-1",
         runtime = "libcxx@23.1.8-1",
@@ -152,7 +196,7 @@ selects a source build. Invalid compiler or source metadata fails
 resolution. A source build needs a sysroot supported by the build script.
 
 ```sh
-./buck2 bxl buckmod//mod.bxl:check
+./buck2 mod check
 ./buck2 bxl buckmod//mod.bxl:explain -- --name rules_cpp_toolchain
 ./buck2 build //app:app
 ./buck2 build //app:app -m arm
@@ -202,15 +246,15 @@ Merge the top-level keys into the registry, rejecting duplicate releases.
 The publisher checks manifest size and digest, release identity, target,
 archive metadata and SDK contract. It uses the recorded archive digest
 and defaults to `https://dl.clangup.dev`. Use `--origin` for a mirror.
-BXL consumes the pinned registry snapshot. Buck2 verifies archive bytes
+BXL consumes the selected release records. Buck2 verifies archive bytes
 when an action first needs them.
 
 ## Standalone and dependency behavior
 
 | Input | Standalone workspace | Same tree used as a dependency |
 | --- | --- | --- |
-| `MODULE.bzl`, lock and overrides | Root BXL resolves and checks them | Registry metadata supplies the published edges |
-| `buckmod`, `registry` | Bootstrap cells for the resolver | No platform import or ordinary alias |
+| `MODULE.bzl`, lock and overrides | Root BXL resolves and checks them | The source manifest or registry record supplies public edges |
+| `buckmod`, `registry` | Resolver and optional index | No platform import or ordinary alias |
 | Prelude and `toolchains` | Root configuration and registered tools | Explicit platform bindings to the consumer's cells |
 | `rules_cpp_toolchain` | One registration for the C++ role | Uses the consumer's toolchain labels |
 | `rules_cppm` | Ordinary rule dependency | Declare it for each cell that loads it |

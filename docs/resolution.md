@@ -32,7 +32,7 @@ manifest = module(
   requested role. The root selects the implementation and its version.
   Each rule module resolves its ordinary dependencies through the same graph.
 * A string in `overrides` selects one registry version for all callers,
-  including extensions. A [source override](#source-overrides) replaces
+  including extensions. A [source override](#source-dependencies) replaces
   both the release and its metadata.
   The root takes responsibility for compatibility.
 * `local_paths` replaces the selected source with a project-relative
@@ -85,71 +85,65 @@ is an opaque exact identifier. Local paths use the same name syntax for
 each component. Choose unique paths and avoid existing cell roots. The
 resolver reserves the bootstrap names and standard Prelude aliases.
 
-## Source overrides
+## Source dependencies
 
-Use an override to develop against a working tree, consume an unpublished
-commit or pin an upstream release archive. The value in `deps` records
-the version the caller requested. The root pin takes precedence over
-every request for that name, so the requested version needs no registry
-entry. An override alone grants no visibility.
+Each value in `deps`, `dev_deps`, a toolchain registration or an extension
+result selects a source or requests an exact version. The root can mix them.
 
 ```python
-load("@buckmod//:defs.bzl", "archive_override", "git_override", "local_path_override", "module")
+load("@buckmod//:defs.bzl", "archive", "git", "local", "module")
 
 manifest = module(
     "app",
-    deps = {"client": "2", "server": "1"},
-    overrides = {
-        "client": git_override(
-            remote = "https://example.org/client.git",
-            commit = "0123456789abcdef0123456789abcdef01234567",
-        ),
-        "server": archive_override(
-            url = "https://example.org/server-1.tar.gz",
-            sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            strip_prefix = "server-1",
-        ),
-        "codec": local_path_override("libs/codec"),
+    deps = {
+        "client": git("https://example.org/client.git", commit = "0123456789abcdef0123456789abcdef01234567"),
+        "server": "1",
     },
+    dev_deps = {"checks": local("tools/checks")},
+    overrides = {"codec": archive("https://example.org/codec.tar.gz", sha256 = "b" * 64)},
 )
 ```
 
-For example, `client` and `server` can both request `codec`. Both see the
-same local tree. The application sees only `client` and `server`.
-Each selected tree must contain a root `MODULE.bzl` like this one.
+Suppose both `client` and `server` import `codec`. The override makes both
+use the same archive. The application can import `client` and `server`.
+It must list `codec` in its own `deps` to import that cell directly.
+
+A source tree supplies its name and public edges at the cell root. The Git
+cell root is the repository root. For an archive, `strip_prefix` selects
+the directory containing `MODULE.bzl`. A manifest can load helpers from
+its own cell and Buckmod. Only use trusted sources. For example, a library
+can declare its own remote pin.
 
 ```python
-load("@buckmod//:defs.bzl", "module")
+load("@buckmod//:defs.bzl", "archive", "module")
 
-manifest = module("client", deps = {"codec": "3"}, platform = ["prelude", "toolchains"])
+manifest = module(
+    "client",
+    version = "2",
+    deps = {"codec": archive("https://example.org/codec.tar.gz", sha256 = "a" * 64)},
+    platform = ["prelude", "toolchains"],
+)
 ```
 
-The declared name must match the override key. A manifest can load helpers
-from its own cell and Buckmod. Buck2 evaluates these files as Starlark.
-Use trusted sources. Keep imports needed only by a development workspace
-out of the manifest's top-level loads.
+Buckmod reads the public name, optional version, dependencies, aliases,
+tags, extension imports, platform imports and role. Only the root chooses
+development dependencies, toolchain registrations, overrides, commands and
+extension implementations. Declare a development tool with `dev_only = True`
+and a compiler package with `toolchain_role = "cxx"`.
 
-The resolver reads `deps`, `rename`, `tags`, `use_repo` and `platform`.
-A package may set `dev_only = True` or declare a role such as
-`toolchain_role = "cxx"` for a root registration. The consumer supplies
-its own development dependencies, toolchain selections, extension
-implementations, bootstrap cells and overrides. A library's private pins
-never redirect another caller's fetches. Pin each unpublished transitive
-module at the root. Remaining dependencies use the registry.
+The resolver compares complete source pins, including origin and archive
+prefix. Equal pins share a cell. Distinct pins for a name require an explicit
+root override. When the root directly pins a source, its optional `version`
+can satisfy matching exact requests for the same name. A mismatch fails
+resolution. A root override takes precedence even over a version mismatch.
+The lock identifies each selected tree as `git.<commit>`, `archive.<sha256>`
+or `local` and records its fetch settings.
 
-Git and archive pins follow the URL and digest rules above. Local paths
-must be normalized directories under the workspace. Use `local_paths` for
-a working copy that retains registry metadata, including trees that lack
-a manifest. Choose one method per name. For upstream projects with only
-BUCK files, publish a registry record describing their dependencies.
-
-Run `./buck2 mod resolve` after editing the declaration and `./buck2 mod check`
-in CI. The launcher accepts Buck2 options after the command, for example
-`./buck2 mod check -c cell_mappings.client=codec`. Use `./buck2 mod explain codec`
-to see all requests and the selected source. The lock identifies a Git
-revision as `git.<commit>`, an archive as `archive.<sha256>` and a local
-tree as `local`. It also records the URL, archive prefix or local path.
-The `_bm_` cell prefix is reserved for discovery.
+A local path is relative to the workspace root. Both `local(...)` and
+`file:///` Git origins require a matching root pin or an override. This
+keeps a downloaded manifest from selecting directories on the consumer's
+machine. Use `local_paths` to replace files while retaining a registry
+record's edges. For a source cell use `local(...)` to read its own edges.
 
 ## Selection
 
@@ -196,7 +190,7 @@ by the root `PACKAGE`. Application targets and their source archives stay
 lazy. Buck2 verifies archive contents on first use.
 
 The `inputs` field summarizes root declarations, extension versions,
-toolchain revisions and arguments, resolver and registry pins, and source
+toolchain revisions and arguments, the resolver pin and any consumed registry pin, and source
 overrides. It includes the public records read from source trees, even
 when a root override masks a changed version request. Editing ordinary
 files in a local tree leaves the lock valid. Buck2 tracks those files
@@ -238,7 +232,7 @@ def tests(ctx):
 
 `ctx.root` is the application name. `ctx.versions` maps selected module
 names to versions. `ctx.tags` maps each participating module name to its
-input for this extension. A function returns ordinary version requests.
+input for this extension. A function returns dependency requests, including source pins.
 In the example the registry supplies both adapter releases and the full
 adapter declares its framework dependencies. A library importing that output can load
 `@project_tests//:defs.bzl`. The stub returns no test declarations.
@@ -249,21 +243,19 @@ The actual rule call stays in the library's BUCK file.
 Buck2 fixes the cell map before BXL executes, and Starlark resolves
 `load()` before calling a macro. Keep all extension imports in the
 bootstrap environment. Use an explicit lock update when adding a cell.
-The client first asks BXL for a temporary cell table. Buck2 fetches
-reachable source overrides as the resolver reads their manifests.
-Registry-backed packages keep their metadata in the index and can defer
-source downloads until the build. The checker captures the build's cell
-table and effective settings before applying the discovery configuration.
+The client asks BXL for a temporary cell table.
+The resolver loads each batch of reachable manifests with ordinary
+Starlark loads. This avoids evaluating a root `PACKAGE` that may depend
+on the toolchain being resolved. A source graph can request registry
+metadata when a version or toolchain needs it. Registry-backed packages
+can defer source downloads until the build. The checker captures the
+original cell table and effective settings before staging any cells.
 
-With no workspace `PACKAGE` or `BUCK_TREE`, BXL evaluates independent
-manifest requests together using temporary `PACKAGE` files and
-`ctx.lazy.read_package_value`. Buck2 inherits workspace package settings
-across cell boundaries. Those settings can import toolchains that the
-first lock has yet to register. In workspaces with a root package file,
-BXL therefore emits ordinary Starlark loads for each newly reached batch
-of source modules. Each additional batch needs a new BXL request. Both
-paths use the same graph traversal, validation and lock format. The
-temporary cells disappear when the command exits.
+Workspace command protocol v2 lets the resolver add newly discovered
+remote cells to the next request. Protocol v1 can load additional manifests
+from the initial cell table. With a v1 client, use the matching `./buckmod`
+Python launcher for new transitive sources or declare those pins in root
+`overrides`. Only the final lock affects subsequent builds.
 
 With [workspace commands](../README.md#workspace-commands), the client
 runs these requests over one connection under a single build ID. It
@@ -302,3 +294,10 @@ Keep application-only imports in files loaded by the application. When
 publishing a library, its `PACKAGE` and `BUCK` files must load successfully
 with only the declared dependencies. Starlark resolves top-level imports
 even when a later function would skip the call.
+
+During discovery, a previous managed cell whose directory has been reused
+under a new name moves to a temporary mount for that request. The committed
+lock remains active for builds and verification. Empty graphs and graphs
+fully supplied by sources and explicit SDK records skip the registry.
+Selecting a registry version or requesting its artifact catalog includes
+the snapshot pin in the lock.

@@ -29,16 +29,62 @@ class Sources(Workspace):
         args = "".join(f", {k}={v!r}" for k, v in fields.items())
         pins = ", ".join(f"{name!r}: {expr}" for name, expr in overrides.items())
         self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module", "git_override", "archive_override", "local_path_override")\n'
+            'load("@buckmod//:defs.bzl", "module", "git", "archive", "local")\n'
             f'manifest = module("app", deps={deps!r}, overrides={{{pins}}}{args})\n'
         )
+
+    def test_local_cell_replacement(self):
+        self.project()
+        for path in ["one", "two"]:
+            (self.root / path).mkdir()
+        for name, path in [
+            ("lib", "one"),
+            ("other", "one"),
+            ("lib", "one"),
+            ("lib", "two"),
+            ("new", "two"),
+        ]:
+            (self.root / path / "MODULE.bzl").write_text(module(name))
+            self.manifest.write_text(module("app", deps={name: {"path": path}}))
+            self.run_mod("resolve")
+            self.run_mod("check")
+            updated = self.lock.read_bytes()
+            self.lock.unlink()
+            self.run_mod("resolve")
+            self.assertEqual(updated, self.lock.read_bytes())
+        self.manifest.write_text(module("app", deps={"invalid": {"path": "two"}}))
+        self.run_mod("resolve", error="Expected MODULE.bzl")
+        self.assertEqual(updated, self.lock.read_bytes())
+        self.manifest.write_text(module("app"))
+        self.run_mod("resolve")
+        self.assertNotIn("new = two", self.lock.read_text())
+
+    def test_registry_pin_is_lazy(self):
+        self.project({})
+        cfg = self.root / ".buckconfig"
+        (self.root / "lib").mkdir()
+        (self.root / "lib/MODULE.bzl").write_text(module("lib"))
+        for deps in [{}, {"lib": {"path": "lib"}}]:
+            self.manifest.write_text(module("app", deps=deps))
+            self.run_mod("resolve")
+            old = self.lock.read_bytes()
+            cfg.write_text(
+                cfg.read_text().replace("registry.tar.gz", "new-registry.tar.gz")
+            )
+            self.run_mod("check")
+            self.run_mod("graph")
+            if deps:
+                self.run_mod("explain", "lib")
+            self.run_mod("resolve")
+            self.assertEqual(old, self.lock.read_bytes())
+        self.assertFalse(any("registry.tar.gz" in r for r in self.requests))
 
     def test_local(self):
         self.project()
         lib = self.root / "libs/local"
         lib.mkdir(parents=True)
         (lib / "MODULE.bzl").write_text(module("lib", dev_deps={"private_cli": "1"}))
-        self.declare({"lib": "1"}, {"lib": 'local_path_override("libs/local")'})
+        self.declare({"lib": "1"}, {"lib": 'local("libs/local")'})
         if NATIVE:
             (lib / ".buckconfig").write_text(
                 "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
@@ -97,10 +143,10 @@ class Sources(Workspace):
         git("add", ".")
         git("commit", "-qm", "Test module")
         oid = git("rev-parse", "HEAD")
-        return f'git_override(remote="{repo.as_uri()}", commit="{oid}")'
+        return f'git(remote="{repo.as_uri()}", commit="{oid}")'
 
     def http_pin(self, name, files):
-        return "archive_override(**" + repr(self.archive(name, files)) + ")"
+        return "archive(**" + repr(self.archive(name, files)) + ")"
 
     def test_diamond_with_workspace_package(self):
         (self.root / "PACKAGE").write_text("# Inherit the build configuration.\n")
@@ -142,7 +188,7 @@ class Sources(Workspace):
         overrides = {
             "left": left,
             "right": right,
-            "common": 'local_path_override("local")',
+            "common": 'local("local")',
         }
         deps = {"left": "1", "right": "1"}
         self.declare(deps, overrides)
@@ -190,7 +236,7 @@ class Sources(Workspace):
         helper = location / "deps.bzl"
         helper.write_text('version = "1"\n')
         pins = {
-            "common": 'local_path_override("local")',
+            "common": 'local("local")',
             "leaf": self.http_pin("leaf", {"MODULE.bzl": module("leaf")}),
         }
         self.declare({"api": "1"}, pins)
@@ -226,7 +272,7 @@ class Sources(Workspace):
             (local / name).write_text(text)
         git = self.git("codec", source)
         http = self.http_pin("codec", source)
-        local_pin = 'local_path_override("dev")'
+        local_pin = 'local("dev")'
         deps = {"codec": "1"}
         for pin in [http, local_pin, git, http]:
             self.declare(deps, {"codec": pin})
@@ -262,3 +308,88 @@ class Sources(Workspace):
         self.run_mod("resolve")
         self.run_mod("check")
         self.assertNotIn("codec", self.lock.read_text())
+
+    def test_recursive_sources(self):
+        self.project()
+        (self.root / "PACKAGE").touch()
+        common = self.archive("base", {"MODULE.bzl": module("base"), "BUCK": ""})
+        leaf = self.archive(
+            "leaf",
+            {
+                "MODULE.bzl": module("leaf", deps={"base": common}),
+                "BUCK": 'filegroup(name="leaf", srcs=[], visibility=["PUBLIC"])',
+            },
+        )
+        left = self.git(
+            "left",
+            {
+                "MODULE.bzl": module(
+                    "left", deps={"leaf": leaf}, dev_deps={"hidden": "1"}
+                ),
+                "BUCK": 'filegroup(name="left", srcs=["leaf//:leaf"], visibility=["PUBLIC"])',
+            },
+        )
+        lib = self.root / "libs/right"
+        lib.mkdir(parents=True)
+        right = lib / "MODULE.bzl"
+        right.write_text(module("right", deps={"leaf": leaf}))
+        (lib / "BUCK").write_text(
+            'filegroup(name="right", srcs=["leaf//:leaf"], visibility=["PUBLIC"])'
+        )
+        (self.root / "BUCK").write_text(
+            'filegroup(name="app", srcs=["left//:left","right//:right"])'
+        )
+        head = 'load("@buckmod//:defs.bzl", "module", "git", "archive", "local")\n'
+        deps = f'deps={{"left": {left}, "right": local("libs/right")}}'
+        self.manifest.write_text(head + f'manifest = module("app", {deps})\n')
+        self.run_mod("resolve")
+        self.run_mod("check")
+        lock = self.lock.read_text()
+        self.assertEqual(lock.count("[external_cell_leaf]"), 1)
+        self.assertIn("base = archive", lock)
+        self.assertNotIn("hidden", lock)
+        self.assertNotIn("registry", lock)
+        self.assertNotIn("/registry.tar.gz", self.requests)
+        self.buck("build", "//:app")
+        self.assertEqual(self.requests.count("/leaf.tar.gz"), 1)
+        right.write_text(
+            module("right", deps={"leaf": leaf | {"url": leaf["url"] + ".other"}})
+        )
+        self.run_mod("resolve", error="Source conflict")
+        self.assertEqual(self.lock.read_text(), lock)
+        self.manifest.write_text(
+            head
+            + f'manifest = module("app", {deps}, overrides={{"leaf": archive(**{leaf!r})}})\n'
+        )
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.assertNotIn("/leaf.tar.gz.other", self.requests)
+        self.assertNotIn(
+            "leaf",
+            self.lock.read_text().split("[cell_mappings]\nroot = ")[1].splitlines()[0],
+        )
+
+    def test_direct_local_ignores_registry(self):
+        self.project({})
+        lib = self.root / "lib"
+        lib.mkdir()
+        nested = lib / "MODULE.bzl"
+        nested.write_text(module("lib", version="1"))
+        self.manifest.write_text(
+            'load("@buckmod//:defs.bzl", "module", "local")\n'
+            'manifest = module("app", deps={"lib": local("lib")})\n'
+        )
+        self.run_mod("resolve")
+        self.run_mod("check")
+        old = self.lock.read_bytes()
+        self.assertNotIn("override", self.run_mod("explain", "lib"))
+        nested.write_text(module("lib", version="2"))
+        self.run_mod("check", error="[buckmod] inputs")
+        for source in [
+            {"path": "private"},
+            {"git": "file:///private", "commit": "a" * 40},
+        ]:
+            nested.write_text(module("lib", deps={"hidden": source}))
+            self.run_mod("resolve", error="requests a local source")
+        self.assertNotIn("/registry.tar.gz", self.requests)
+        self.assertEqual(self.lock.read_bytes(), old)

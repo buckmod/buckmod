@@ -1,4 +1,4 @@
-"""Select a host Clang and Linux target SDKs from a pinned registry snapshot."""
+"""Select a host Clang and Linux target SDKs from pinned release records."""
 
 load("//:defs.bzl", "toolchain")
 
@@ -6,12 +6,13 @@ def sdk(triple, sysroot, *, linkage = "static", cpu = "", source = False):
     """Select one target ABI. The first profile is the workspace default."""
     return struct(triple = triple, sysroot = sysroot, linkage = linkage, cpu = cpu, source = source)
 
-def clangup(*, rules, compiler, host, runtime = None, targets = {}):
+def clangup(*, rules, compiler, host, module_name = "rules_cpp_toolchain", runtime = None, targets = {}, releases = None):
     """Pin the C++ rule module independently of the LLVM release."""
     return toolchain(
-        "rules_cpp_toolchain",
+        module_name,
         rules,
         implementation = _select,
+        releases = releases,
         inputs = struct(compiler = compiler, host = host, runtime = runtime, targets = targets),
     )
 

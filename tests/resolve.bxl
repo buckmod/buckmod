@@ -1,6 +1,6 @@
 """Run with buck2 bxl //tests/resolve.bxl:test."""
 
-load("//:defs.bzl", "archive_override", "extension", "git_override", "local_path_override", "module", "toolchain")
+load("//:defs.bzl", "archive", "extension", "git", "local", "module", "toolchain")
 load("//extensions:clangup.bzl", "clangup", "sdk")
 load("//internal:lock.bzl", "render", "sections")
 load("//internal:resolve.bzl", "resolve")
@@ -111,9 +111,9 @@ def _inputs():
 
 def _sources():
     pins = {
-        "compiler": git_override(remote = "ssh://example.org/compiler", commit = "a" * 64),
-        "fast": archive_override(url = "https://example.org/fast.tar.gz", sha256 = "b" * 64),
-        "safe": local_path_override("src/safe"),
+        "compiler": git(remote = "ssh://example.org/compiler", commit = "a" * 64),
+        "fast": archive(url = "https://example.org/fast.tar.gz", sha256 = "b" * 64),
+        "safe": local("src/safe"),
     }
     m = module(
         "app",
@@ -123,29 +123,48 @@ def _sources():
         use_repo = {"tools": ["safe"]},
     )
 
-    def read_sources(names):
-        return {
-            n: {"name": n, "public": module(n, toolchain_role = "cxx" if n == "compiler" else None).public}
-            for n in names
-        }
-
-    config = sections(m, resolve(m, {}, read_sources))
+    records = {
+        n: {"name": n, "public": module(n, toolchain_role = "cxx" if n == "compiler" else None).public}
+        for n in pins
+    }
+    config = sections(m, resolve(m, {}, records))
     _assert_eq(config["external_cell_compiler"]["object_format"], "sha256")
     _assert_eq(config["buckmod_toolchain_cxx"]["version"], "git." + "a" * 64)
     _assert_eq(config["buckmod_versions"]["fast"], "archive." + "b" * 64)
     _assert_eq(config["cells"]["safe"], "src/safe")
-    _assert_eq(config["cell_mappings"]["root"], "buckmod,compiler,prelude,safe,toolchains")
+    _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,prelude,safe,toolchains")
     _reject(m, {}, "staged resolution")
     _reject(module("app", overrides = {"_bm_meta": pins["fast"]}), {}, "reserved")
     _reject(module("app", overrides = pins, local_paths = {"safe": "lib"}), {}, "Conflicting source")
     _reject(module("app", overrides = pins, local_paths = {"nested": "src/safe/lib"}), {}, "share a cell")
     for pin, message in [
-        (local_path_override("../dev"), "project-relative"),
-        (git_override(remote = "https://example.org/a", commit = "main"), "full lowercase"),
-        (archive_override(url = "https://example.org/a", sha256 = "bad"), "SHA-256"),
-        (archive_override(url = "https://example.org/a", sha256 = "b" * 64, strip_prefix = ".."), "strip_prefix"),
+        (local("../dev"), "project-relative"),
+        (git(remote = "https://example.org/a", commit = "main"), "full lowercase"),
+        (archive(url = "https://example.org/a", sha256 = "bad"), "SHA-256"),
+        (archive(url = "https://example.org/a", sha256 = "b" * 64, strip_prefix = ".."), "strip_prefix"),
     ]:
         _reject(module("app", overrides = {"lib": pin}), {}, message)
+
+def _direct():
+    lib = git("https://example.org/lib.git", commit = "a" * 40)
+    driver = local("compiler")
+    dep = archive("https://example.org/dep.tar.gz", sha256 = "b" * 64)
+    app = module("app", deps = {"lib": lib}, toolchains = [toolchain("compiler", driver)])
+    records = {
+        "compiler": {"name": "compiler", "public": module("compiler", toolchain_role = "cxx", deps = {"lib": "1"}).public},
+        "lib": {"name": "lib", "public": module("lib", version = "1", deps = {"dep": dep}).public},
+    }
+    _assert_eq(resolve(app, records = records).pending, {"dep": dep})
+    records["dep"] = {"name": "dep", "public": module("dep").public}
+    graph = resolve(app, records = records)
+    _assert_eq(graph.nodes.keys(), ["compiler", "dep", "lib"])
+    _assert_eq(graph.nodes["compiler"].aliases, {"lib": "lib"})
+    _assert_eq(graph.toolchains["cxx"]["version"], "local")
+    records["lib"]["public"] = module("lib", version = "2").public
+    _assert_eq("root source declares 2" in resolve(app, records = records), True)
+    _reject(module("app", deps = {"lib": git("file:///repo", commit = "bad")}), {}, "full lowercase")
+    _reject(module("app", dev_deps = {"lib": local("../lib")}), {}, "project-relative")
+    _reject(module("app", deps = {"lib": {"path": "foo", "git": "bar"}}), {}, "one source")
 
 def _tools(_ctx):
     return {"fast": "1", "safe": "1"}
@@ -218,7 +237,7 @@ def _registrations():
     config = sections(m, graph)
     rows = config["cell_mappings"]
     _assert_eq(config["buckmod"]["toolchains"], "cxx,rust")
-    _assert_eq(rows["toolchains"], "prelude,root,rules,rust")
+    _assert_eq(rows["toolchains"], "cxx_rules=rules,prelude,root,rust_rules=rust")
     _assert_eq(rows["lib"], "cppm,toolchains")
     _assert_eq(rows["rules"], "cppm,toolchains")
     _assert_eq(rows["tools"], "cppm")
@@ -233,7 +252,8 @@ def _registrations():
     local = sections(dev, resolve(dev, index))
     _assert_eq(local["cells"], dev.local_paths)
     _assert_eq("external_cells" in local, False)
-    _assert_eq(local["cell_mappings"]["toolchains"], "prelude,root,rules")
+    _assert_eq(local["cell_mappings"]["toolchains"], "cxx_rules=rules,prelude,root")
+    _reject(module("app", toolchains = [cpp], deps = {"lib": "1"}, rename = {"lib": "cxx_rules"}), index, "alias conflict")
     _reject(module("app", toolchains = [cpp, cpp]), index, "Duplicate toolchain")
     _reject(module("app", toolchains = [cpp, toolchain("other", "1")]), index, "Multiple toolchains")
     _reject(module("app", toolchains = [toolchain("cppm", "1")]), index, "does not provide")
@@ -292,6 +312,10 @@ def _sdks():
     _reject(module("app", toolchains = [clangup(targets = targets, **driver)]), index, "require a runtime")
     m = module("app", toolchains = [clangup(targets = targets, **args)])
     config = sections(m, resolve(m, index))
+    direct = module("app", toolchains = [clangup(targets = targets, releases = index, **args)])
+    separate = sections(direct, resolve(direct, {"rules_cpp_toolchain@1": index["rules_cpp_toolchain@1"]}))
+    _assert_eq(config["buckmod_toolchain_cxx"], separate["buckmod_toolchain_cxx"])
+    _reject(module("app", toolchains = [clangup(releases = {}, **args)]), index, "Expected a Linux Clang")
     _assert_eq(config["cells"].keys(), ["rules_cpp_toolchain"])
     row = config["buckmod_toolchain_cxx"]
     pins = json.decode(row["artifacts"])
@@ -322,6 +346,7 @@ def _test(ctx):
     _extensions()
     _inputs()
     _sources()
+    _direct()
     _imports()
     _archives()
     ctx.output.print("Buckmod resolver tests passed")

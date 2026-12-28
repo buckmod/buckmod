@@ -1,34 +1,35 @@
-"""Read only manifests reached by the resolver, using the temporary cell table."""
+"""Load one batch of source manifests per immutable command snapshot."""
 
 load("@_bm_meta//:state.json", state = "value")
-load("@_bm_meta//:records.bzl", "records")
+load("@_bm_meta//:records.bzl", "index", "records")
 load("@root//:MODULE.bzl", "manifest")
-load("//:mod.bxl", "run")
-load("//internal:prepare.bxl", "source_loads")
+load("//internal:commands.bxl", "run")
+load("//internal:prepare.bxl", "snapshot")
 
 def _read(ctx):
     if state["digest"] != manifest.digest:
         fail("MODULE.bzl changed during discovery. Retry the command.")
-
-    def read_sources(names):
-        if state["lazy"]:
-            requests = [ctx.lazy.read_package_value("_bm_meta//entries/" + name, "buckmod.metadata") for name in names]
-            return dict(zip(names, ctx.lazy.join_all(requests).resolve()))
-        missing = [name for name in names if name not in records]
-        return struct(pending = missing) if missing else records
-
-    pending = run(ctx, ctx.cli_args.command, state, read_sources)
-    if pending:
-        text = source_loads(list(records) + pending, state["imports"])
-        if ctx.cli_args.client:
-            ctx.output.print("BUCK2_COMMAND_V1")
-            ctx.output.print_json({"metadata/records.bzl": text})
-        else:
-            ctx.output.print("BUCKMOD_LOADS")
-            ctx.output.print(text)
+    if state["read_index"] and type(index) != "dict":
+        fail("Expected a registry indexed by name@version")
+    sources = state["sources"]
+    pinned = {name: record | {"pin": sources[name]} for name, record in records.items()}
+    batch = run(ctx, ctx.cli_args.command, state, index, pinned)
+    if not batch:
+        return
+    pending = batch.pending
+    for name, pin in pending.items():
+        if name in sources and sources[name] != pin:
+            fail("Source conflict for " + name + ". Set overrides in MODULE.bzl.")
+    updated = state | {"read_index": state["read_index"] or batch.registry}
+    updates = snapshot(updated, sources | pending, list(records) + list(pending))
+    if len(sources | pending) == len(sources):
+        updates.pop("config")
+    elif state["version"] < 2:
+        fail("New transitive sources require workspace command protocol v2. Use ./buckmod or pin these names in root overrides: " + ", ".join(sorted(pending)))
+    ctx.output.print("BUCK2_COMMAND_V1")
+    ctx.output.print_json(updates)
 
 dispatch = bxl_main(impl = _read, cli_args = {
     "command": cli_args.string(),
-    "client": cli_args.bool(default = False),
     "name": cli_args.string(default = ""),
 })

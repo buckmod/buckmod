@@ -14,7 +14,14 @@ def tree(directory):
     return {
         str(p.relative_to(directory)): p.read_text()
         for p in sorted(directory.rglob("*"))
-        if p.is_file() and "__pycache__" not in p.parts
+        if p.is_file()
+        and not {
+            ".git",
+            "buck-out",
+            "__pycache__",
+            ".ruff_cache",
+            ".buckconfig.local",
+        }.intersection(p.relative_to(directory).parts)
     }
 
 
@@ -50,15 +57,13 @@ class CppWorkspace(Workspace):
         config = config.replace(
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
-        imports = (
-            'load("@buckmod//:defs.bzl", "module", "toolchain", "archive_override")'
-        )
+        imports = 'load("@buckmod//:defs.bzl", "module", "toolchain", "archive")'
         registration = 'toolchain("rules_cpp_toolchain", "1")'
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
             imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
             registration = f'clangup(rules="1", compiler="{release}", host="{host}")'
-        overrides = f'{{"calc": archive_override(**{source!r})}}' if source else "{}"
+        overrides = f'{{"calc": archive(**{source!r})}}' if source else "{}"
         files = {
             "BUCK": (self.example / "BUCK").read_text(),
             ".buckconfig": config + f"[rules_cppm]\ncompiler = {compiler}\n",
@@ -103,6 +108,87 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             files[".buckconfig.d/modules.lock"] = self.resolve()
         return files
 
+    def test_registry_free(self):
+        shutil.copytree(self.example, self.root, dirs_exist_ok=True)
+
+        rules = self.archive("rules", tree(self.packages / "rules_cppm"))
+        checks = self.archive("devtools", tree(self.packages / "cpp_devtools"))
+        for name, data in tree(self.packages / "rules_cpp_toolchain").items():
+            file = self.root / "compiler" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(data)
+        config = self.root / ".buckconfig"
+        text = (
+            config.read_text()
+            .replace("registry = .buckmod/registry\n", "")
+            .replace("registry = archive\n", "")
+            .replace("root,registry", "root")
+        )
+        text += "\n[external_cell_buckmod]\n"
+        text += "".join(f"{k} = {v}\n" for k, v in self.resolver().items())
+        config.write_text(text)
+        (
+            self.root / "MODULE.bzl"
+        ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
+manifest = module(
+    "demo",
+    deps = {{"rules_cppm": archive(**{rules!r})}},
+    dev_deps = {{"cpp_devtools": archive(**{checks!r})}},
+    toolchains = [toolchain("rules_cpp_toolchain", local("compiler"))],
+)
+""")
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.assertNotIn(
+            "registry", (self.root / ".buckconfig.d/modules.lock").read_text()
+        )
+        self.assertNotIn("/registry.tar.gz", self.requests)
+        self.kill()
+        self.buck("run", "//app:app")
+        if NATIVE:
+            db = self.buck("cpp", "compdb", "--target", "root//app:app")
+            self.assertTrue((self.root / json.loads(db)["path"]).is_file())
+        self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
+        if NATIVE:
+            root = self.root / "MODULE.bzl"
+            implementation = self.root / "compiler/MODULE.bzl"
+            originals = {p: p.read_text() for p in (root, implementation)}
+            for p, content in originals.items():
+                p.write_text(
+                    content.replace('"rules_cpp_toolchain"', '"alternate_compiler"')
+                )
+            self.run_mod("resolve")
+            self.run_mod("check")
+            self.buck("run", "//app:app")
+            self.buck("cpp", "explain", "--target", "root//app:app")
+            for p, content in originals.items():
+                p.write_text(content)
+            self.run_mod("resolve")
+            self.run_mod("check")
+
+        if path := os.getenv("BUCKMOD_TEST_RELEASES"):
+            shutil.copyfile(path, self.root / "releases.json")
+            manifest = self.root / "MODULE.bzl"
+            manifest.write_text(
+                'load("//:releases.json", releases = "value")\n'
+                'load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")\n'
+                + manifest.read_text().replace(
+                    'toolchain("rules_cpp_toolchain", local("compiler"))',
+                    'clangup(rules=local("compiler"), releases=releases, compiler="clang@23.1.8-1", '
+                    'host="x86_64-unknown-linux-gnu", runtime="libcxx@23.1.8-1", '
+                    'targets={"host": sdk("x86_64-unknown-linux-gnu", "el7@2026.12.1-1")})',
+                )
+            )
+            (self.root / "app/main.cc").write_text(
+                "import std;\nimport math;\nint main() {return std::abs(square(-7)) != 49;}\n"
+            )
+            self.run_mod("resolve")
+            self.run_mod("check")
+            self.assertIn(
+                "el7@2026.12.1-1", self.run_mod("explain", "rules_cpp_toolchain")
+            )
+            self.buck("run", "//app:app", timeout=600)
+
     def test_consumer(self):
         self.consume()
 
@@ -116,17 +202,17 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
     def consume(self, mtest=None, direct=False):
         packages = self.packages
         resolver = self.resolver()
-        rules = {"rules_cppm": "0.8.0"}
+        rules = {"rules_cppm": "0.9.0"}
         index = {
-            "rules_cppm@0.8.0": self.rules("rules", packages / "rules_cppm/rules"),
+            "rules_cppm@0.9.0": self.rules("rules", packages / "rules_cppm"),
             "rules_cpp_toolchain@1": self.rules(
                 "compiler",
-                packages / "rules_cpp_toolchain/rules",
+                packages / "rules_cpp_toolchain",
                 deps=rules,
                 toolchain="cxx",
             ),
             "cpp_devtools@1": self.rules(
-                "checks", packages / "cpp_devtools/bxl", dev_only=True, deps=rules
+                "checks", packages / "cpp_devtools", dev_only=True, deps=rules
             ),
         }
         dev_deps = {}

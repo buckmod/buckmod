@@ -1,12 +1,12 @@
 # Buckmod
 
 Buckmod resolves a root `MODULE.bzl` into a Buck2 configuration fragment.
-Use a registry for published releases or point directly at a Git commit,
-HTTP archive or local checkout. Commit the lock so a fresh checkout can
-build with ordinary Buck2 commands. Buck2 fetches external cells on first
+Declare a Git commit, HTTP archive or local checkout directly. Use an
+optional registry for exact versions and published metadata. Commit the lock
+so a fresh checkout can build with ordinary Buck2 commands. Buck2 fetches external cells on first
 use. Reading a source module's manifest during resolution counts as first use.
 
-A module is a versioned source tree with a Buck2 build. It can contain many
+A module is a source tree with a Buck2 build. It can contain many
 packages, targets and languages. The application chooses toolchains, platforms
 and build rules. Each dependency sees the names it imports directly.
 
@@ -16,7 +16,7 @@ For a short guide to updating locks and diagnosing cell visibility, see the
 ## Run the example
 
 Install [DotSlash](https://dotslash-cli.com/) and run the checked-in
-`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.2](https://github.com/buckmod/clangup/tree/main/tools/buck2)
+`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.3](https://github.com/buckmod/clangup/tree/main/tools/buck2)
 with workspace commands, HTTP archive cells and strict cell mappings.
 DotSlash downloads the host archive from R2 on first use and verifies
 its SHA-256 digest.
@@ -56,51 +56,31 @@ Regenerate the sample lock after editing its declaration or registry:
 
 ## Add Buckmod to a project
 
-Copy the executable [`buck2`](buck2) launcher to the project root and
-add the [workspace commands](#workspace-commands) to `.buckconfig`.
-Use `root` as the name of the project cell. Register the resolver and
-any registry before running BXL. Local checkouts can use the paths below
-directly. To bootstrap from HTTP, merge these entries into `.buckconfig` and
-replace the example URLs and digests. Each digest covers the compressed
-archive bytes. The resolver archive contains `defs.bzl`, `mod.bxl`,
-`extensions/` and `internal/`. The registry archive contains `index.json`.
+Copy the executable [`buck2`](buck2) launcher and register the
+[workspace commands](#workspace-commands) in the root `.buckconfig`.
+Buck2 needs the resolver cell before the first lock exists. This example
+uses a checkout at `tools/buckmod`. You can also pin the resolver as a Git
+or HTTP cell.
 
 ```ini
 [cells]
 root = .
 buckmod = tools/buckmod
-registry = tools/registry
 prelude = prelude
 toolchains = toolchains
 none = none
 
 [external_cells]
 prelude = bundled
-buckmod = archive
-registry = archive
-
-[external_cell_buckmod]
-url = https://example.org/buckmod.tar.gz
-sha256 = <64 lowercase hexadecimal digits>
-strip_prefix = buckmod-1
-
-[external_cell_registry]
-url = https://example.org/registry.tar.gz
-sha256 = <64 lowercase hexadecimal digits>
-strip_prefix = registry-1
 
 [cell_mappings]
-buckmod = root,registry
+buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 toolchains = prelude,root
 
 [build]
 execution_platforms = prelude//platforms:default
 ```
-
-For a source-only workspace, omit the `registry` entries and the
-`[external_cell_registry]` section. Set `buckmod = root` under
-`[cell_mappings]`. Keep the `buckmod` bootstrap pin.
 
 The lock check needs a Buck2 execution platform. Keep the project's
 existing registration if it already has one.
@@ -111,56 +91,47 @@ it also owns the `toolchains` row. Omit that row from the handwritten
 configuration when registering tools. Strict mode gives any cell missing a
 row access only to itself.
 
-Create `MODULE.bzl` at the project root.
+Create `MODULE.bzl` at the project root. For a local library, use
+`deps = {"calc": local("libs/calc")}` and declare `manifest = module("calc")`
+in `libs/calc/MODULE.bzl`. Both files load their constructors from
+`@buckmod//:defs.bzl`. For a remote checkout, replace the local value
+with a pinned source. Labels such as `calc//math:math` stay the same.
 
 ```python
-load("@buckmod//:defs.bzl", "module")
-
-manifest = module(
-    name = "app",
-    deps = {"calc": "1.0"},
-)
-```
-
-A corresponding registry snapshot might contain:
-
-```json
-{
-  "calc@1.0": {
-    "url": "https://example.org/calc-1.0.tar.gz",
-    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "strip_prefix": "calc-1.0"
-  }
-}
-```
-
-To work directly with a source tree, put its pin in the root `overrides`.
-The following declaration reads `calc`'s dependencies from its own
-`MODULE.bzl`. Replace the example URL and commit with a real pin.
-
-```python
-load("@buckmod//:defs.bzl", "git_override", "module")
+load("@buckmod//:defs.bzl", "archive", "git", "local", "module")
 
 manifest = module(
     "app",
-    deps = {"calc": "1.0"},
-    overrides = {
-        "calc": git_override(
-            remote = "https://example.org/calc.git",
-            commit = "0123456789abcdef0123456789abcdef01234567",
-        ),
+    deps = {
+        "calc": git("https://example.org/calc.git", commit = "0123456789abcdef0123456789abcdef01234567"),
+        "codec": archive("https://example.org/codec.tar.gz", sha256 = "a" * 64, strip_prefix = "codec-1"),
+        "storage": local("libs/storage"),
     },
 )
 ```
 
-Use [`archive_override` or `local_path_override`](docs/resolution.md#source-overrides)
-in the same slot to switch sources. Keep labels such as `calc//math:math` in
-the application's BUCK files.
+Replace the example URLs and identifiers with verified pins. Each source
+cell supplies its own `MODULE.bzl`. Buckmod follows the public dependencies
+declared in that file. A root `overrides` entry replaces a request across
+the graph. See [source selection](docs/resolution.md#source-dependencies)
+for local paths, conflicts and the client protocol needed to discover new cells.
 
-A library may ship its development `MODULE.bzl`
-and lock unchanged. Its `PACKAGE` files can load a shared configuration
-interface through `@toolchains`. Ordinary targets need no imports from
-Buckmod or the registry.
+To use a version such as `"calc": "1.0"`, merge a pinned index into the
+configuration. The archive contains `index.json` at its cell root. The
+registry can also supply metadata for a project that only ships BUCK files.
+
+```ini
+[cells]
+registry = tools/registry
+[external_cells]
+registry = archive
+[external_cell_registry]
+url = https://example.org/registry.tar.gz
+sha256 = <64 lowercase hexadecimal digits>
+strip_prefix = registry-1
+[cell_mappings]
+buckmod = root,registry
+```
 
 Generate the lock once and after changing dependencies. Buck2 reads
 configuration before running BXL. Each entry point stages any discovery cells
@@ -180,18 +151,18 @@ Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 
 ## Workspace commands
 
-With the workspace command patch in `2026-12-15-clangup.2`, the root can
+With the workspace command patch in `2026-12-15-clangup.3`, the root can
 register the resolver directly. Pin a Buckmod cell that exports the
-[command entries](internal/prepare.bxl) in the bootstrap configuration so
+[command entries](commands.bxl) in the bootstrap configuration so
 `resolve` works before the first lock exists. Add these sections to the
 root `.buckconfig` and add `/.buck2-commands/` to `.gitignore`.
 
 ```ini
 [commands]
-mod.resolve = command buckmod//internal/prepare.bxl:resolve
-mod.check = command buckmod//internal/prepare.bxl:check
-mod.graph = command buckmod//internal/prepare.bxl:graph
-mod.explain = command buckmod//internal/prepare.bxl:explain
+mod.resolve = command buckmod//commands.bxl:resolve
+mod.check = command buckmod//commands.bxl:check
+mod.graph = command buckmod//commands.bxl:graph
+mod.explain = command buckmod//commands.bxl:explain
 
 [command_outputs]
 mod.resolve = .buckconfig.d/modules.lock
@@ -242,7 +213,9 @@ and [loading boundaries](docs/resolution.md#loading-boundaries).
 | `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-Projects pinned to `2026-12-15-clangup.1` can use the Python 3
+The `clangup.2` client supports direct sources and pins known to the root.
+Discovering additional Git or HTTP cells during resolution requires workspace
+command protocol v2. For older clients use the Python 3
 [`./buckmod`](buckmod) launcher in place of `./buck2 mod`. It uses
 `./buck2` by default and accepts a `BUCK2` executable override.
 Registry-only projects can also call
@@ -275,8 +248,22 @@ using `buckmod-registry` for the registry checkout. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
 The loopback registry builds archives from the checked-out rule trees.
+The source-only consumer tests a local toolchain and archived rule cells.
+To run its Linux x86-64 `import std` check, set `BUCKMOD_TEST_RELEASES` to
+the [release file](docs/toolchains.md#use-direct-sources) and run
+`python3 -m unittest discover -s tests -p test_cpp.py -k registry_free`.
 
 The small [unit fixture](tests/fixtures/unit) exposes the single test case
 needed to check development-only edges and flags. Set `BUCKMOD_MTEST` to
 a local mtest checkout to run that case with the full runner. The registry
 repository separately tests published snapshots at their recorded revisions.
+
+## Publisher interface
+
+`bootstrap.json` lists the files and directories required in a resolver
+archive. Read the list at the same commit as the resolver.
+Register commands through `commands.bxl`. The public `validation.bzl`
+exports `check_deps`, `check_entry` and `bind_imports` for checking
+catalog records. The checks return a diagnostic string on failure.
+Pass a copy of the dependencies to `bind_imports`, which adds extension
+edges and returns the visible aliases on success.

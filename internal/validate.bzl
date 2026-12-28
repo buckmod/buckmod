@@ -12,13 +12,17 @@ def _allowed(s, alphabet):
 def _token(s, extra = ""):
     return type(s) == "string" and s and s[0] in _ALNUM + "_" and _allowed(s, _ALNUM + "._-" + extra)
 
-def check_deps(deps):
+def check_deps(deps, sources = False):
     if type(deps) != "dict":
-        return "Dependencies must map cell names to exact version strings"
+        return "Expected a dependency dictionary"
     for name, version in deps.items():
         if not _token(name) or name in _RESERVED or name.startswith("_bm_"):
             return "Invalid or reserved cell name: " + repr(name)
-        if not _token(version, "+"):
+        if sources and type(version) == "dict":
+            error = check_source(version)
+            if error:
+                return name + ": " + error
+        elif not _token(version, "+"):
             return "Expected an exact version for {}. Got {}".format(name, repr(version))
     return None
 
@@ -26,7 +30,7 @@ def check_root(m):
     if not _token(m.name):
         return "Invalid root module name: " + repr(m.name)
     for deps in [m.deps, m.dev_deps, m.overrides]:
-        error = check_deps(deps)
+        error = check_deps(deps, sources = True)
         if error:
             return error
     for name in m.dev_deps:
@@ -34,14 +38,14 @@ def check_root(m):
             return name + " appears in both deps and dev_deps"
     registrations = {}
     for tc in m.toolchains:
-        error = check_deps({tc.name: tc.version})
+        error = check_deps({tc.name: tc.version}, sources = True)
         if error:
             return error
         if not _token(tc.revision, "+"):
             return "Expected an explicit toolchain extension revision"
         if tc.name in registrations:
             return "Duplicate toolchain registration: " + tc.name
-        if tc.name in m.deps or tc.name in m.dev_deps or tc.name in m.overrides:
+        if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and tc.name not in m.sources):
             return "Select the toolchain only in toolchains: " + tc.name
         registrations[tc.name] = True
     if type(m.tags) != "dict" or type(m.local_paths) != "dict":
@@ -51,24 +55,23 @@ def check_root(m):
             return "Invalid extension name: " + repr(key)
     local = dict(m.local_paths)
     for name, source in m.sources.items():
-        error = check_deps({name: "source"})
-        if error:
-            return error
         if name in local:
             return "Conflicting source and local_paths for " + name
-        if type(source) != "dict":
-            return "Expected a source override for " + name
         if "path" in source:
-            if len(source) != 1:
-                return "Choose one source for " + name
             local[name] = source["path"]
-        else:
-            for key in source:
-                if key not in ["git", "commit", "url", "sha256", "strip_prefix"]:
-                    return "Unexpected source field: " + str(key)
-            error = check_entry(source, False)
-            if error:
-                return name + ": " + error
+    return check_paths(local)
+
+def check_source(source):
+    if "path" in source:
+        if len(source) != 1:
+            return "Choose one source"
+        return check_paths({"local": source["path"]})
+    for key in source:
+        if key not in ["git", "commit", "url", "sha256", "strip_prefix"]:
+            return "Unexpected source field: " + str(key)
+    return _remote(source, False)
+
+def check_paths(local):
     paths = {}
     for name, path in local.items():
         if type(path) != "string":
@@ -113,7 +116,7 @@ def archive_error(entry):
             return "Expected a normalized archive strip_prefix"
     return None
 
-def check_entry(entry, local):
+def check_entry(entry, local, source_deps = False):
     if type(entry) != "dict":
         return "Expected a registry object"
     for field in entry:
@@ -128,9 +131,12 @@ def check_entry(entry, local):
     if type(entry.get("tags", {})) != "dict":
         return "Expected a tags dictionary"
     for field in ["deps", "dev_deps"]:
-        error = check_deps(entry.get(field, {}))
+        error = check_deps(entry.get(field, {}), sources = source_deps)
         if error:
             return error
+    return _remote(entry, local)
+
+def _remote(entry, local):
     git = "git" in entry or "commit" in entry
     archive = "url" in entry or "sha256" in entry or "strip_prefix" in entry
     if git and archive:

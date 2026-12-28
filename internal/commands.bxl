@@ -1,0 +1,91 @@
+"""Render the same graph for registry, source and mixed workspaces."""
+
+load("@root//:MODULE.bzl", "manifest")
+load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
+load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
+
+_LOCK = "root//.buckconfig.d/modules.lock"
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
+
+def _verify_impl(bxl_ctx, expected, lock, checked):
+    error = file_mismatch(expected, lock.read_string())
+    if error:
+        fail(error + ". " + _REPAIR)
+    bxl_ctx.bxl_actions().actions.write(checked, "ok\n")
+    return []
+
+_verify = bxl.dynamic_actions(
+    impl = _verify_impl,
+    attrs = {
+        "expected": dynattrs.value(str),
+        "lock": dynattrs.artifact_value(),
+        "checked": dynattrs.output(),
+    },
+)
+
+def _check(ctx, config, state):
+    if not ctx.fs.exists(_LOCK):
+        fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
+    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root())
+    if error:
+        fail("{}. {} Check for conflicting Buck2 configuration overrides.".format(error, _REPAIR))
+
+    # Read the file as a tracked input even when a configuration layer masks its contents.
+    lock = ctx.fs.source(_LOCK)
+    actions = ctx.bxl_actions().actions
+    checked = actions.declare_output("checked")
+    actions.dynamic_output_new(_verify(expected = render(config) + "\n", lock = lock, checked = checked.as_output()))
+    ctx.output.stream("Module lock matches the selected graph", wait_on = [ctx.output.ensure(checked)])
+
+def _edges(nodes, names):
+    return ", ".join([n + "@" + nodes[n].version for n in sorted(names)])
+
+def _graph(ctx, graph):
+    nodes = graph.nodes
+    ctx.output.print(manifest.name + " -> " + _edges(nodes, [name for name in graph.root.values() if name in nodes]))
+    for role, registration in graph.toolchains.items():
+        ctx.output.print("toolchain " + role + " -> " + _edges(nodes, [registration["module"]]))
+    for name, node in nodes.items():
+        ctx.output.print(name + "@" + node.version + (" -> " + _edges(nodes, node.deps) if node.deps else ""))
+
+def _explain(ctx, graph):
+    nodes = graph.nodes
+    name = ctx.cli_args.name
+    if name not in nodes:
+        fail("Unknown module: " + name)
+    node = nodes[name]
+    ctx.output.print(name + "@" + node.version + (" (override)" if name in manifest.overrides else ""))
+    if node.entry.get("toolchain"):
+        role = node.entry["toolchain"]
+        ctx.output.print("root toolchain: " + role)
+        row = graph.toolchains[role]
+        ctx.output.print("profiles: " + row["profiles"])
+        for key, pin in json.decode(row["artifacts"]).items():
+            ctx.output.print("{}: {}#{} sha256 {}".format(key, pin["package"], pin["target"], pin["sha256"]))
+    if node.path:
+        ctx.output.print("local " + node.path)
+    elif "url" in node.entry:
+        ctx.output.print(node.entry["url"] + " sha256 " + node.entry["sha256"])
+    else:
+        ctx.output.print(node.entry["git"] + " at " + node.entry["commit"])
+    ctx.output.print("visible cells: " + (sections(manifest, graph)["cell_mappings"][name] or "(self only)"))
+    for owner, version in node.requests:
+        ctx.output.print("{} requires {}@{}".format(owner, name, pin_label(version)))
+
+def run(ctx, command, state, index, records = None):
+    graph = _resolve(manifest, index, records)
+    if type(graph) == "string":
+        fail(graph)
+    if hasattr(graph, "pending"):
+        return graph
+    if command == "resolve":
+        ctx.output.print(render(sections(manifest, graph)))
+    elif command == "check":
+        _check(ctx, sections(manifest, graph), state)
+    elif command == "graph":
+        _graph(ctx, graph)
+    elif command == "explain":
+        _explain(ctx, graph)
+    else:
+        fail("Unknown command: " + command)
+    return None

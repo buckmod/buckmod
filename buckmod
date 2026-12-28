@@ -14,7 +14,7 @@ def run(buck, stage, command, extra):
     plan = subprocess.check_output(
         [
             *buck,
-            "buckmod//internal/prepare.bxl:prepare",
+            "buckmod//commands.bxl:prepare",
             "--",
             "--stage",
             stage.name,
@@ -43,12 +43,15 @@ def run(buck, stage, command, extra):
         command,
         *extra[1:],
     ]
-    # Each additional batch loads at least one previously unseen manifest.
-    for _ in range(len(json.loads(files["metadata/state.json"])["imports"]) + 1):
+    for _ in range(63):
         data = subprocess.check_output(dispatch)
-        if not data.startswith(b"BUCKMOD_LOADS\n"):
+        if not data.startswith(b"BUCK2_COMMAND_V1\n"):
             return data
-        (stage / "metadata/records.bzl").write_bytes(data.partition(b"\n")[2])
+        updates = json.loads(data.partition(b"\n")[2])
+        for name, contents in updates.items():
+            if name not in files:
+                raise ValueError(f"unexpected discovery file: {name}")
+            (stage / name).write_text(contents, encoding="utf-8")
     raise ValueError("manifest discovery did not converge")
 
 

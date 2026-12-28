@@ -37,13 +37,14 @@ def sections(manifest, graph):
         bindings = {"root": "root", "prelude": "prelude"}
         for role, row in graph.toolchains.items():
             name = row["module"]
-            bindings[name] = name
+            bindings[role + "_rules"] = name
             result["buckmod_toolchain_" + role] = row
         result["cell_mappings"]["toolchains"] = _mapping(bindings)
-    if manifest.sources:
-        # Include requests hidden by overrides and tags that leave cell mappings unchanged.
-        records = {n: nodes[n].entry for n in names if n in manifest.sources}
-        result["buckmod"]["inputs"] = sha256(json.encode([manifest.digest, records]))
+    # Include every discovered public manifest, even edges hidden by overrides.
+    records = {n: nodes[n].public for n in names if nodes[n].public != None}
+    if records or graph.uses_registry:
+        pin = manifest.registry_pin if graph.uses_registry else None
+        result["buckmod"]["inputs"] = sha256(json.encode([manifest.digest, records, pin]))
     remote = [n for n in names if not nodes[n].path]
     if remote:
         result["external_cells"] = {}

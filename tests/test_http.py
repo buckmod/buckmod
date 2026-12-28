@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BUCK = Path(os.environ.get("BUCK2", ROOT / "buck2")).resolve()
 NATIVE = os.environ.get("BUCKMOD_TEST_COMMANDS") == "1"
 COMMANDS = """[commands]
-mod.resolve = command buckmod//internal/prepare.bxl:resolve
-mod.check = command buckmod//internal/prepare.bxl:check
-mod.graph = command buckmod//internal/prepare.bxl:graph
-mod.explain = command buckmod//internal/prepare.bxl:explain
+mod.resolve = command buckmod//commands.bxl:resolve
+mod.check = command buckmod//commands.bxl:check
+mod.graph = command buckmod//commands.bxl:graph
+mod.explain = command buckmod//commands.bxl:explain
 
 [command_outputs]
 mod.resolve = .buckconfig.d/modules.lock
@@ -114,6 +114,8 @@ class Workspace(unittest.TestCase):
     def resolver(self):
         files = [
             ROOT / "defs.bzl",
+            ROOT / "validation.bzl",
+            ROOT / "commands.bxl",
             ROOT / "mod.bxl",
             *sorted((ROOT / "internal").glob("*.bzl")),
             *sorted((ROOT / "internal").glob("*.bxl")),
