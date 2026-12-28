@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buck2-cpp-starter
-          ref: 6d5a980b4bf0a6d86b8d943f75ef14baad8b3ede # v0.1.0
+          ref: 1791264e3d73abb1c1bc9254d54d2994cbac1804
           path: buck2-cpp-starter
           persist-credentials: false
       - name: Install DotSlash
