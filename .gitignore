@@ -4,3 +4,6 @@
 /.buck2-commands/
 
 __pycache__/
+
+/dist/
+/.work/

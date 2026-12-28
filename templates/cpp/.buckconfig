@@ -1,0 +1,37 @@
+[cells]
+root = .
+buckmod = .buckmod/buckmod
+prelude = prelude
+toolchains = buck/toolchains
+none = none
+
+[external_cells]
+prelude = bundled
+
+[cell_mappings]
+prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
+
+[build]
+execution_platforms = prelude//platforms:default
+
+[project]
+ignore = .git
+
+[rules_cppm]
+compiler = clang
+
+[parser]
+target_platform_detector_spec = target://...->//buck/config:default \
+  target:prelude//...->//buck/config:default \
+  target:rules_cppm//...->//buck/config:default \
+  target:toolchains//...->//buck/config:default
+
+[commands]
+mod.resolve = command buckmod//commands.bxl:resolve
+mod.check = command buckmod//commands.bxl:check
+mod.graph = command buckmod//commands.bxl:graph
+mod.explain = command buckmod//commands.bxl:explain
+mod.commands = command buckmod//commands.bxl:commands
+
+[command_outputs]
+mod.resolve = .buckconfig.d/modules.lock

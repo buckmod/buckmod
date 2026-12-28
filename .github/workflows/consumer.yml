@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: buckmod
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -33,18 +34,21 @@ jobs:
           repository: buckmod/rules_cppm
           ref: 04aeaea17804faf4158f281f97c3f06ca5e260bd
           path: rules_cppm
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/rules_cpp_toolchain
           ref: bc82449c43dedf40e2b56970d905406952a5d216
           path: rules_cpp_toolchain
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/cpp_devtools
           ref: 6a4f869d57ef13a065a7b16d7f3796a98dc0837b
           path: cpp_devtools
+          fetch-depth: 0
           persist-credentials: false
       - name: Install DotSlash
         run: |
@@ -71,3 +75,6 @@ jobs:
       - name: Resolve transitive source pins with the standalone launcher
         working-directory: buckmod
         run: python3 -m unittest discover -s tests -p test_sources.py -k recursive_sources -v
+      - name: Exercise Git and registry starters with independent pins
+        working-directory: buckmod
+        run: BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests -v

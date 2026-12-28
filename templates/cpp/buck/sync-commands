@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stage outside .buckconfig.d so the client only sees complete registrations.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp .buckmod-commands.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+./buck2 mod commands > "$tmp"
+dest=.buckconfig.d/buckmod-commands
+if ! cmp -s "$tmp" "$dest"; then
+    mv "$tmp" "$dest"
+fi

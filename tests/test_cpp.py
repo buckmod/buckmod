@@ -34,7 +34,7 @@ class CppWorkspace(Workspace):
     def setUp(self):
         super().setUp()
         self.packages = Path(os.environ["BUCKMOD_SOURCES"]).resolve()
-        self.example = self.packages / "buckmod-registry/examples/cpp"
+        self.example = ROOT / "templates/cpp"
 
     def rules(self, name, path, **fields):
         return dict(

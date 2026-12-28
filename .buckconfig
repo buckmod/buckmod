@@ -20,7 +20,7 @@ prelude = bundled
 execution_platforms = prelude//platforms:default
 
 [project]
-ignore = .git
+ignore = .git, templates, tests/fixtures
 
 [parser]
 target_platform_detector_spec = target://...->prelude//platforms:default

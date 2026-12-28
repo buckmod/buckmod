@@ -9,7 +9,7 @@ and schedules downloads and compilation.
 
 ## Share a library through Git
 
-The [Git starter](https://github.com/buckmod/registry#create-a-git-workspace)
+The [Git starter](workspaces.md#create-a-git-workspace)
 registers the C++ role in the root. When publishing a library, use a
 unique module name and include `platform = ["prelude", "toolchains"]`
 in `module()`. The library's `PACKAGE` loads `@toolchains//:config.bzl`
@@ -117,7 +117,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See `examples/cpp` in `buckmod-registry` for a complete workspace.
+detector. See [the starter](../templates/cpp) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds
@@ -289,7 +289,7 @@ packages elsewhere in its tree can require standalone bindings.
 ## Test an independent library
 
 Set `BUCKMOD_SOURCES` to the parent directory of the three package
-checkouts and `buckmod-registry`. The test serves the working trees over
+checkouts. The test serves the working trees over
 loopback, builds a standalone library with GCC and imports it into a
 Clang application. It checks the full and source-only compilation
 databases through `cpp_devtools`.

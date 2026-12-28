@@ -7,8 +7,9 @@ description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependenci
 
 For a new C++ project follow [bootstrap](#bootstrap-or-publish). In an
 existing checkout inspect `.buckconfig`, `MODULE.bzl` and
-`.buckconfig.d/modules.lock`. The starter pins the resolver in
-`.buckconfig.d/buckmod` for Git or `.buckconfig.d/registry` for a snapshot.
+`.buckconfig.d/modules.lock`. The starter always pins the resolver in
+`.buckconfig.d/buckmod`. The optional `.buckconfig.d/registry` selects an
+independent package snapshot.
 Use the project's DotSlash launcher for compatible cell mappings and
 workspace commands. Check the root `[commands]` and `./buck2 mod --help`.
 
@@ -76,33 +77,41 @@ sequence on the same resolver revision.
 
 ## Bootstrap or publish
 
-From a checkout of [buckmod/registry](https://github.com/buckmod/registry#create-a-git-workspace),
-run `python3 -m tools.bootstrap ../demo` with a new destination. The
-default pins Git commits and checks the lock. Use `--registry URL` for
-a published snapshot. Commit the generated project, including its
-bootstrap fragment, manifest and lock. Git projects keep commit pins in
-`MODULE.bzl`. Snapshot projects using `load("//:versions.json", ...)`
-also commit `versions.json`. Resolve and check after changing either
-file. For a library, replace the
-sample name with a unique module name and check the platform imports.
+From a [Buckmod checkout](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md),
+run `python3 -m tools.bootstrap ../demo` for Git packages. Add
+`--registry URL` to select exact starter versions from a shared catalog.
+Use `--git --registry URL` for Git rules and a private catalog. The default
+resolver is the checkout's HEAD. Use `--resolver-commit SHA` for another
+full commit available from the official repository.
+
+For a snapshot project, run `python3 -m tools.bootstrap ../demo --update`
+to read the saved registry URL. Use `--snapshot SHA256` for an exact
+snapshot or `--registry URL` to change catalogs. To update only the
+resolver in either project type, run
+`python3 -m tools.bootstrap ../demo --update --resolver-commit SHA`.
+Review and commit the pin, command fragment and lock together.
+Edit `versions.json` for exact starter versions, or `MODULE.bzl` for
+direct source pins. Resolve and check after editing either file.
 
 The root registers `rules_cpp_toolchain`, declares `rules_cppm` in
 `deps` and can request `cpp_devtools` in `dev_deps`. Check
 `./buck2 cpp --help` for registered queries. Use `root//` target labels
 and follow the rules-cppm skill for module builds and developer tools.
 
-For local registry testing, follow the registry README. The publisher reads
-committed files at the exact revisions in `bootstrap.json` and
-`modules/*/*/metadata.json`. Verify the selected commit and cell subtree
-before updating a pin. A local HTTP server must serve the same base URL
-used for the snapshot. Keep loopback URLs out of shared project pins.
+For a private catalog follow [the protocol](../../../docs/registry.md).
+Run `python3 -m registry.publish DATA --sources .. --output dist` from
+Buckmod. Use the public `--base-url` for shared hosting. Serve `dist` at
+that same URL. Publish immutable package archives and snapshots before
+updating `latest.json`. A loopback URL only works on the serving machine.
+The [official registry](https://github.com/buckmod/registry) maintains
+package records, SDK data and its R2 deployment.
 
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
 working trees. Set `BUCK2` to the absolute path of the patched client and
 `BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run
-`BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests`
-in the registry for pinned packages. Verify that a fresh consumer builds
+`BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests`
+in Buckmod with a sibling `buckmod-registry` data checkout for pinned packages. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.
 
 Register native commands through `buckmod//commands.bxl`. Use the role alias
@@ -112,4 +121,4 @@ For a native package set `"manifest": true` in the pinned registry record.
 Match the exact version in `MODULE.bzl` and the registry directory. Pin the
 commit selected by the package's `v<version>` tag. The publisher reads
 public edges from that commit. Run native recursion
-tests with a protocol v2 client before changing either bootstrap pin.
+tests with a protocol v2 client after changing resolver or registry pins.
