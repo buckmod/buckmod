@@ -1,5 +1,6 @@
 """Build a C++ module first as a workspace and then as a registry dependency."""
 
+import configparser
 import json
 import os
 import platform
@@ -62,7 +63,9 @@ class CppWorkspace(Workspace):
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
             imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
-            registration = f'clangup(rules="0.1.0", compiler="{release}", host="{host}")'
+            registration = (
+                f'clangup(rules="0.1.0", compiler="{release}", host="{host}")'
+            )
         overrides = f'{{"calc": archive(**{source!r})}}' if source else "{}"
         files = {
             "BUCK": (self.example / "BUCK").read_text(),
@@ -109,7 +112,14 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         return files
 
     def test_registry_free(self):
-        shutil.copytree(self.example, self.root, dirs_exist_ok=True)
+        shutil.copytree(
+            self.example,
+            self.root,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(
+                "buck-out", ".buckconfig.*", ".buck2-commands", ".buckmod"
+            ),
+        )
 
         rules = self.archive("rules", tree(self.packages / "rules_cppm"))
         checks = self.archive("devtools", tree(self.packages / "cpp_devtools"))
@@ -117,16 +127,14 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             file = self.root / "compiler" / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(data)
-        config = self.root / ".buckconfig"
-        text = (
-            config.read_text()
-            .replace("registry = .buckmod/registry\n", "")
-            .replace("registry = archive\n", "")
-            .replace("root,registry", "root")
+        cfg = self.root / ".buckconfig.d"
+        cfg.mkdir()
+        (cfg / "buckmod").write_text(
+            "[external_cells]\nbuckmod = archive\n\n"
+            "[cell_mappings]\nbuckmod = root\n\n"
+            "[external_cell_buckmod]\n"
+            + "".join(f"{k} = {v}\n" for k, v in self.resolver().items())
         )
-        text += "\n[external_cell_buckmod]\n"
-        text += "".join(f"{k} = {v}\n" for k, v in self.resolver().items())
-        config.write_text(text)
         (
             self.root / "MODULE.bzl"
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
@@ -139,9 +147,12 @@ manifest = module(
 """)
         self.run_mod("resolve")
         self.run_mod("check")
-        self.assertNotIn(
-            "registry", (self.root / ".buckconfig.d/modules.lock").read_text()
+        settings = configparser.ConfigParser(interpolation=None)
+        settings.read(
+            [self.root / ".buckconfig", cfg / "buckmod", cfg / "modules.lock"]
         )
+        self.assertNotIn("registry", settings["cells"])
+        self.assertEqual(settings["cell_mappings"]["buckmod"], "root")
         self.assertNotIn("/registry.tar.gz", self.requests)
         self.kill()
         self.buck("run", "//app:app")

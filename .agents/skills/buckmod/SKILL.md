@@ -71,7 +71,10 @@ From a checkout of [buckmod/registry](https://github.com/buckmod/registry#create
 run `python3 -m tools.bootstrap ../demo` with a new destination. The
 default pins Git commits and checks the lock. Use `--registry URL` for
 a published snapshot. Commit the generated project, including its
-bootstrap fragment, manifest and lock. For a library, replace the
+bootstrap fragment, manifest and lock. Git projects keep commit pins in
+`MODULE.bzl`. Snapshot projects using `load("//:versions.json", ...)`
+also commit `versions.json`. Resolve and check after changing either
+file. For a library, replace the
 sample name with a unique module name and check the platform imports.
 
 The root registers `rules_cpp_toolchain`, declares `rules_cppm` in
