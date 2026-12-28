@@ -338,7 +338,32 @@ def _sdks():
     changed = sections(m, resolve(m, index))["buckmod_toolchain_cxx"]
     _assert_eq(dict(json.decode(changed["profiles"]))["native"]["runtime"], None)
 
+def _namespaces():
+    index = {
+        "alpha/fmt@1": _entry(),
+        "beta/fmt@1": _entry(),
+        "alpha/log@1": _entry(deps = {"fmt": "1"}),
+        "gamma/tool@2": _entry(toolchain = "cxx", deps = {"format": "alpha/fmt@1"}),
+    }
+    root = module("app", deps = {"a": "alpha/fmt@1", "b": "beta/fmt@1", "log": "alpha/log@1"}, toolchains = [toolchain("tool", "gamma/tool@2")])
+    graph = resolve(root, index)
+    _assert_eq(len(graph.nodes), 4)
+    _assert_eq(len(graph.nodes["alpha/fmt"].requests), 3)
+    _assert_eq(graph.root["a"], "alpha/fmt")
+    _assert_eq(graph.root["b"], "beta/fmt")
+    _assert_eq(graph.nodes["alpha/log"].aliases["fmt"], "alpha/fmt")
+    config = sections(root, graph)
+    _assert_eq(config["buckmod_packages"]["_bmr_beta__fmt"], "beta/fmt")
+    _assert_eq(config["cell_mappings"]["_bmr_gamma__tool"], "format=_bmr_alpha__fmt,tool=_bmr_gamma__tool")
+    _assert_eq(config["buckmod_toolchain_cxx"]["module"], "_bmr_gamma__tool")
+    _reject(module("app", deps = {"alias": "alpha/fmt@2", "log": "alpha/log@1"}), index | {"alpha/fmt@2": _entry()}, "Version conflict")
+    _reject(module("app", deps = {"alias": "alpha/fmt@1"}), index | {"alpha/fmt@1": _entry(deps = {"f": "alpha/fmt@1"})}, "Dependency cycle")
+    for bad in ["a/b/c@1", "../foo@1", "Bad/foo@2", "org/f@1@2", "org/f@"]:
+        if type(resolve(module("app", deps = {"a": bad}), index)) != "string":
+            fail("Accepted bad registry identity " + bad)
+
 def _test(ctx):
+    _namespaces()
     _registrations()
     _sdks()
     _diamond()

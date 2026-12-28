@@ -111,7 +111,7 @@ def validate_pin(pin):
             token(part)
 
 
-def validate_catalog(index, native):
+def project_manifests(index, native):
     """Validate the catalog in an isolated workspace before publication."""
     buck = ROOT / "buck2"
     with tempfile.TemporaryDirectory() as directory:
@@ -183,11 +183,22 @@ def validate_catalog(index, native):
                 [buck, "kill"], check=False, cwd=work, capture_output=True, timeout=30
             )
 
+    for key, entry in index.items():
+        if "/" in key and "deps" in entry:
+            owner = key.split("/")[0]
+            entry["deps"] = {
+                alias: version if "@" in version else f"{owner}/{alias}@{version}"
+                for alias, version in entry["deps"].items()
+            }
+
+
+def validate_catalog(index, native):
+    project_manifests(index, native)
     # Different versions of a package can belong to unrelated application graphs.
     edges = graphlib.TopologicalSorter()
     for owner, entry in index.items():
         for name, version in entry.get("deps", {}).items():
-            key = f"{name}@{version}"
+            key = version if "@" in version else f"{name}@{version}"
             if key not in index:
                 raise ValueError(f"{owner} requires missing {key}")
             dep = index[key]
@@ -255,8 +266,13 @@ def publish(root, sources, output, base_url):
 
     index = {}
     native = {}
-    for path in sorted((root / "modules").glob("*/*/metadata.json")):
+    modules = root / "modules"
+    for path in sorted(
+        [*modules.glob("*/*/metadata.json"), *modules.glob("*/*/*/metadata.json")]
+    ):
         name = token(path.parent.parent.name)
+        if path.parents[2] != modules:
+            name = token(path.parents[2].name) + "/" + name
         version = token(path.parent.name)
         entry = load(path)
         source = entry.pop("source")

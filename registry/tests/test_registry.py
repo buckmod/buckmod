@@ -17,9 +17,11 @@ from urllib.parse import urlsplit
 from registry.protocol import ROOT, config, load, snapshot_key
 from registry.publish import checkout, publish
 
-DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT.parent / "buckmod-registry")).resolve()
+DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT / "registry/tests/fixtures")).resolve()
 EXAMPLES = ROOT / "examples/registry"
-VERSIONS = load(EXAMPLES / "versions.json")
+VERSIONS = {
+    name: spec.split("@")[1] for name, spec in load(EXAMPLES / "versions.json").items()
+}
 STARTER = {name: f"{name}@{version}" for name, version in VERSIONS.items()}
 
 
@@ -32,7 +34,7 @@ class Workspace(unittest.TestCase):
         self.sources = Path(os.environ.get("BUCKMOD_SOURCES", ROOT.parent)).resolve()
         self.origin = "http://127.0.0.1:8137"
 
-        self.repo = ROOT
+        self.repo = self.work / "resolver"
         self.starter = self.sources / "buck2-cpp-starter"
 
     def copy_project(self, project, *, catalog=True):
@@ -56,8 +58,8 @@ class Workspace(unittest.TestCase):
                 project.mkdir(exist_ok=True)
                 shutil.copy2(path, project / name)
         if catalog:
-            for name in ("MODULE.bzl", "versions.json"):
-                shutil.copyfile(EXAMPLES / name, project / name)
+            shutil.copyfile(EXAMPLES / "MODULE.bzl", project / "MODULE.bzl")
+            (project / "versions.json").write_text(json.dumps(VERSIONS))
         else:
             manifest = (self.starter / "MODULE.bzl").read_text()
             for name in VERSIONS:
@@ -69,7 +71,37 @@ class Workspace(unittest.TestCase):
                 manifest.replace('"buck2-cpp-starter",', '"demo",')
             )
 
+    def init_resolver(self):
+        """Exercise the current resolver files through a real Git cell."""
+        self.repo.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    *args,
+                ],
+                cwd=self.repo,
+                text=True,
+            ).strip()
+
+        git("init", "-q")
+        for name in json.loads((ROOT / "bootstrap.json").read_text()):
+            path = ROOT / name
+            (shutil.copytree if path.is_dir() else shutil.copyfile)(
+                path, self.repo / name
+            )
+        git("add", ".")
+        git("commit", "--no-gpg-sign", "-qm", "Initial resolver")
+        return git
+
     def pin_resolver(self, project, *, registry=False):
+        if not self.repo.exists():
+            self.init_resolver()
         cfg = project / ".buckconfig.d"
         cfg.mkdir(exist_ok=True)
         revision = subprocess.check_output(

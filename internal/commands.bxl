@@ -1,6 +1,7 @@
 """Render the same graph for registry, source and mixed workspaces."""
 
 load("@root//:MODULE.bzl", "manifest")
+load("//internal:identity.bzl", "cell", "edges")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
 load("//internal:workspace.bzl", "fragment", "registrations", "validate_catalog")
@@ -73,11 +74,11 @@ def _graph(ctx, graph):
     for role, registration in graph.toolchains.items():
         ctx.output.print("toolchain " + role + " -> " + _edges(nodes, [registration["module"]]))
     for name, node in nodes.items():
-        ctx.output.print(name + "@" + node.version + (" -> " + _edges(nodes, node.deps) if node.deps else ""))
+        ctx.output.print(name + "@" + node.version + (" -> " + _edges(nodes, edges(node.deps)) if node.deps else ""))
 
 def _explain(ctx, graph):
     nodes = graph.nodes
-    name = ctx.cli_args.name
+    name = graph.root.get(ctx.cli_args.name, ctx.cli_args.name)
     if name not in nodes:
         fail("Unknown module: " + name)
     node = nodes[name]
@@ -95,7 +96,7 @@ def _explain(ctx, graph):
         ctx.output.print(node.entry["url"] + " sha256 " + node.entry["sha256"])
     else:
         ctx.output.print(node.entry["git"] + " at " + node.entry["commit"])
-    ctx.output.print("visible cells: " + (sections(manifest, graph)["cell_mappings"][name] or "(self only)"))
+    ctx.output.print("visible cells: " + (sections(manifest, graph)["cell_mappings"][cell(name)] or "(self only)"))
     for owner, version in node.requests:
         ctx.output.print("{} requires {}@{}".format(owner, name, pin_label(version)))
 

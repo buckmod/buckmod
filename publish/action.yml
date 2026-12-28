@@ -1,0 +1,35 @@
+name: Publish a Buckmod module
+description: Publish a tagged Git tree or change discovery for a published version.
+inputs:
+  operation:
+    description: publish, withdraw or restore
+    default: publish
+  version:
+    description: Exact version for withdraw or restore
+    default: ''
+  reason:
+    description: Reason for the availability change
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        persist-credentials: false
+    - name: Install DotSlash for manifest projection
+      if: inputs.operation == 'publish'
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl --fail --location --retry 3 --silent --show-error https://github.com/facebook/dotslash/releases/download/v0.5.9/dotslash-linux-musl.x86_64.tar.gz -o dotslash.tar.gz
+        echo "5cefa0f258e0a58ae53c7a9a5be3890574ddd33d57c66bc9c143cb411012d72a  dotslash.tar.gz" | sha256sum -c -
+        tar xf dotslash.tar.gz
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+    - name: Submit the repository release
+      shell: bash
+      env:
+        OPERATION: ${{ inputs.operation }}
+        VERSION: ${{ inputs.version }}
+        REASON: ${{ inputs.reason }}
+      run: |
+        PYTHONPATH="$GITHUB_ACTION_PATH/.." python3 -P -m registry.release "$OPERATION" --version "$VERSION" --reason "$REASON"

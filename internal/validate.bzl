@@ -1,5 +1,7 @@
 """Validate registry and root data before rendering any Buck configuration."""
 
+load(":identity.bzl", "qualified", "selection")
+
 _ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 _RESERVED = ["root", "buckmod", "registry", "prelude", "toolchains", "none", "config", "ovr_config", "fbcode", "fbcode_macros", "fbsource", "buck"]
 
@@ -12,33 +14,41 @@ def _allowed(s, alphabet):
 def _token(s, extra = ""):
     return type(s) == "string" and s and s[0] in _ALNUM + "_" and _allowed(s, _ALNUM + "._-" + extra)
 
-def check_deps(deps, sources = False):
+def check_deps(deps, sources = False, identities = False):
     if type(deps) != "dict":
         return "Expected a dependency dictionary"
     for name, version in deps.items():
-        if not _token(name) or name in _RESERVED or name.startswith("_bm_"):
+        if not (identities and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_bm_") or name.startswith("_bmr_")):
             return "Invalid or reserved cell name: " + repr(name)
         if sources and type(version) == "dict":
             error = check_source(version)
             if error:
                 return name + ": " + error
-        elif not _token(version, "+"):
+            continue
+        if not identities and type(version) == "string" and "@" in version:
+            package, version = selection(name, version)
+            if not qualified(package):
+                return "Expected owner/package@version for " + name
+        if not _token(version, "+"):
             return "Expected an exact version for {}. Got {}".format(name, repr(version))
     return None
 
 def check_root(m):
     if not _token(m.name):
         return "Invalid root module name: " + repr(m.name)
-    for deps in [m.deps, m.dev_deps, m.overrides]:
+    for deps in [m.deps, m.dev_deps]:
         error = check_deps(deps, sources = True)
         if error:
             return error
+    error = check_deps(m.overrides, sources = True, identities = True)
+    if error:
+        return error
     for name in m.dev_deps:
         if name in m.deps:
             return name + " appears in both deps and dev_deps"
     registrations = {}
     for tc in m.toolchains:
-        error = check_deps({tc.name: tc.version}, sources = True)
+        error = check_deps({tc.name: tc.version}, sources = True, identities = True)
         if error:
             return error
         if not _token(tc.revision, "+"):
@@ -53,6 +63,9 @@ def check_root(m):
     for key in m.extensions:
         if not _token(key):
             return "Invalid extension name: " + repr(key)
+    error = check_deps({k: "1" for k in m.local_paths}, identities = True)
+    if error:
+        return error
     local = dict(m.local_paths)
     for name, source in m.sources.items():
         if name in local:
@@ -168,13 +181,18 @@ def bind_imports(owner, deps, use_repo, rename, platform, outputs):
         if name not in deps:
             return "Cannot rename undeclared dependency: " + name
     aliases = {}
+    if "/" in owner:
+        # A published cell can refer to itself using its source repository name.
+        own = owner.split("/")[-1]
+        if own not in _RESERVED and not own.startswith("_bmr_") and not own.startswith("_bm_"):
+            aliases[own] = owner
     for name in sorted(deps):
         local = rename.get(name, name)
-        if not _token(local) or local in _RESERVED or local == owner:
+        if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_") or local.startswith("_bm_"):
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:
             return "Duplicate dependency alias: " + local
-        aliases[local] = name
+        aliases[local] = selection(name, deps[name])[0]
     allowed = ["prelude", "toolchains"]
     if owner == "root":
         allowed.extend(["registry", "buckmod"])

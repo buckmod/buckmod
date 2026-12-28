@@ -1,5 +1,7 @@
 """Workspace declarations and the public metadata read from source modules."""
 
+load("//internal:identity.bzl", "selection")
+
 def git(remote, *, commit):
     """Select a Git tree at an immutable commit."""
     return {"git": remote, "commit": commit}
@@ -17,6 +19,10 @@ def local(path):
 
 def toolchain(name, version, *, implementation = None, inputs = {}, revision = "1", releases = None):
     """Request a rule package and optionally resolve its artifact inputs."""
+    if type(version) == "string" and "@" in version:
+        if "/" in name or "/" not in version.partition("@")[0]:
+            fail("Use one owner/package identity per toolchain registration")
+        name, version = selection(name, version)
     return struct(name = name, version = version, implementation = implementation, inputs = inputs, revision = revision, releases = releases)
 
 def extension(*, version, implementation):

@@ -101,11 +101,13 @@ python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 
 The client verifies the snapshot digest, writes `.buckconfig.d/registry`
 and grants the resolver access to the registry cell. The initial Git
-dependencies remain pinned. Add an exact version such as `"company": "1"`
+dependencies remain pinned. Add an exact version such as `"fmt": "acme/fmt@1"`
 to the existing `deps` in `MODULE.bzl` and regenerate the lock. A private catalog
 can contain just your team's libraries. Each workspace uses one registry.
 
-To try the official catalog in a fresh example, copy the
+For the official catalog select `https://registry.buckmod.dev`. First pin
+a Buckmod commit with [namespace support](resolution.md#package-identity-and-local-names)
+using `python3 -m tools.bootstrap ../demo --resolver-commit COMMIT`. Then copy the
 [registry manifest](../examples/registry/MODULE.bzl) and its
 [version list](../examples/registry/versions.json) into the project
 before attaching the registry. This replaces the example manifest.

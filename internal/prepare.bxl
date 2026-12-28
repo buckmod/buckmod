@@ -1,6 +1,7 @@
 """Prepare a disposable cell table for source manifest evaluation."""
 
 load("@root//:MODULE.bzl", "manifest")
+load("//internal:identity.bzl", _cell = "cell")
 load("//internal:lock.bzl", "active_config", "external", "render")
 load("//internal:validate.bzl", "check_root")
 
@@ -26,12 +27,12 @@ def snapshot(state, sources, names):
         loads.append('load("@registry//:index.json", _index = "value")')
     for name, source in sorted(sources.items()):
         if "path" in source:
-            cell = name
+            cell = _cell(name)
             mounts[cell] = source["path"]
             config["external_cells"][cell] = "disabled"
         else:
-            cell = "_bm_src_" + name
-            mounts[cell] = stage + "/sources/" + name
+            cell = "_bm_src_" + _cell(name)
+            mounts[cell] = stage + "/sources/" + _cell(name)
             external(config, cell, source)
         # A local compiler cell also serves the execution platform during lock checks.
         active = state.get("config", {}).get("cell_mappings", {}).get(cell)
@@ -62,7 +63,7 @@ def discovery(ctx, stage, check, version = 2):
     state = {"digest": manifest.digest, "stage": stage, "registry": registry, "read_index": False, "version": version}
     if not check:
         # A local checkout may move, change names or replace an archive.
-        paths = {s["path"]: n for n, s in sources.items() if "path" in s}
+        paths = {s["path"]: _cell(n) for n, s in sources.items() if "path" in s}
         state["retired"] = sorted([
             name
             for name, path in _ACTIVE["cells"].items()

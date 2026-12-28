@@ -112,8 +112,10 @@ Run `python3 -m registry.publish DATA --sources .. --output dist` from
 Buckmod. Use the public `--base-url` for shared hosting. Serve `dist` at
 that same URL. Publish immutable package archives and snapshots before
 updating `latest.json`. A loopback URL only works on the serving machine.
-The [official registry](https://github.com/buckmod/registry) maintains
-package records, SDK data and its R2 deployment.
+The [official registry](https://github.com/buckmod/registry) admits GitHub
+namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
+`wire//:codec`. Key overrides by `acme/codec`. Pin a resolver supporting
+qualified selectors before switching an older starter to the registry.
 
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
 `buck2-cpp-starter` v0.1.0 and the three C++ rule repositories,
@@ -121,14 +123,15 @@ run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
 working trees. Set `BUCK2` to the absolute path of the patched client and
 `BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run
 `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests`
-in Buckmod with a sibling `buckmod-registry` data checkout for pinned packages. Verify that a fresh consumer builds
+in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.
 
 Register native commands through `buckmod//commands.bxl`. Use the role alias
 `cxx_rules` in workspace adapters and for `cpp explain`. Only the root
 registers implementations. Each official Git repository is a complete cell.
-For a native package set `"manifest": true` in the pinned registry record.
-Match the exact version in `MODULE.bzl` and the registry directory. Pin the
-commit selected by the package's `v<version>` tag. The publisher reads
-public edges from that commit. Run native recursion
-tests with a protocol v2 client after changing resolver or registry pins.
+For publication, register the GitHub owner once
+in `namespaces.json`. Use the [OIDC release workflow](../../../docs/registry.md#publish-from-github)
+at `.github/workflows/publish.yml` with a reviewed action pin. Match
+`module("codec", version = "1.0.0")` in `acme/codec` to the tag `v1.0.0`.
+Publish dependencies first and use fully qualified cross-owner selectors.
+A withdrawal hides a version from new snapshots and preserves prior locks.

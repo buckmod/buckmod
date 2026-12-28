@@ -1,10 +1,87 @@
-# Static registry protocol
+# Registry snapshots and publication
 
 A project chooses its resolver and registry independently. The resolver
 is executable Starlark selected by the project. A registry serves
 package metadata over HTTP. A private registry can publish its own
 catalog and refer to upstream archives. The
 [official registry](https://github.com/buckmod/registry) is one deployment.
+
+## Publish from GitHub
+
+Register the GitHub user or organization once through the
+[namespace policy](https://github.com/buckmod/registry/blob/main/namespaces.json).
+The official endpoint is `https://registry.buckmod.dev`. The owner and
+repository name form a lowercase package identity. For `acme/log`, the
+repository root must be a Buck2 cell with a manifest like this one.
+
+```python
+load("@buckmod//:defs.bzl", "module")
+
+manifest = module(
+    "log",
+    version = "1.2.0",
+    deps = {"fmt": "acme/fmt@1.0.0"},
+    platform = ["prelude", "toolchains"],
+)
+```
+
+Publish dependencies first. The [release client](../registry/release.py)
+extracts the public manifest from the exact Git commit being archived.
+Use a self-contained declaration that can load `@buckmod//:defs.bzl`.
+A bare exact dependency in a published manifest resolves relative to
+the package owner. For example, `{"fmt": "1.0.0"}` in `acme/log` publishes
+`{"fmt": "acme/fmt@1.0.0"}`. Write the full selector to use another owner.
+Use exact registry dependencies for public edges. Development dependencies,
+overrides and root registrations stay local.
+
+Install the following workflow as `.github/workflows/publish.yml`.
+Replace `BUCKMOD_COMMIT` with the reviewed full commit containing the
+[publishing action](../publish/action.yml). The action checks out the
+triggering commit. All regular files in its Git archive become public,
+including workflow files and tracked configuration. Review the archive
+and protect release tags before granting publication rights.
+
+```yaml
+name: Publish
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [withdraw, restore]
+        required: true
+      version:
+        required: true
+        type: string
+      reason:
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: buckmod/buckmod/publish@BUCKMOD_COMMIT
+        with:
+          operation: ${{ inputs.operation || 'publish' }}
+          version: ${{ inputs.version }}
+          reason: ${{ inputs.reason }}
+```
+
+Push `v1.2.0` to publish the example. The Worker verifies the
+[GitHub OIDC identity](https://docs.github.com/en/actions/reference/security/oidc),
+tag and workflow. It binds the package to the numeric owner and repository
+IDs on first publication. An identical retry returns the current snapshot.
+A change to the commit, archive or public metadata requires a new version.
+
+Dispatch the workflow from `main` with `withdraw` or `restore`, an exact
+version and a reason to change discovery. Withdraw dependents first.
+The registry retains prior snapshots and their bytes. Existing workspaces
+continue to use their pinned snapshots until explicitly refreshed.
 
 ## Discovery and identity
 
@@ -16,8 +93,8 @@ query string or fragment. A static file server is sufficient.
 |---|---|---|
 | `latest.json` | Current snapshot pointer | Explicit bootstrap or refresh |
 | `snapshots/<sha256>.tar.gz` | Immutable archive with one file, `index.json` | Bootstrap client and Buck2 |
-| `modules/<name>/<sha256>.tar.gz` | Optional package archive | Buck2 on first use |
-| `history.json` | Reserved version records | Publisher only |
+| `modules/<owner>/<package>/<sha256>.tar.gz` | Optional package archive | Buck2 on first use |
+| `history.json` | Reserved version records | Static publisher only |
 
 The pointer has exactly two fields. The digest covers the compressed
 snapshot bytes. Use 64 lowercase hexadecimal digits.
@@ -46,13 +123,13 @@ A normal build uses the committed cell table. See
 
 ## Index format
 
-Each key is an exact `name@version`. An ordinary package supplies an
+Official module keys use `owner/package@version`. Private static catalogs can also use `name@version`. An ordinary package supplies an
 archive URL and SHA-256, an optional `strip_prefix` and its public
 dependency metadata. The following example points to an upstream archive.
 
 ```json
 {
-  "calc@1": {
+  "acme/calc@1": {
     "url": "https://example.org/calc-1.tar.gz",
     "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "strip_prefix": "calc-1",
@@ -63,11 +140,11 @@ dependency metadata. The following example points to an upstream archive.
 
 See [resolution](resolution.md) for dependency, alias and visibility rules.
 Toolchain inputs use [artifact release records](toolchains.md) keyed by the
-same exact identity. Their binaries can remain on the original server.
+component and release. Their binaries can remain on the original server.
 
-## Prepare a catalog
+## Prepare a private static catalog
 
-Choose a data directory. Add a record at `modules/<name>/<version>/metadata.json`. Use a new
+Choose a data directory. Add a record at `modules/<owner>/<package>/<version>/metadata.json`. A flat catalog uses `modules/<name>/<version>/metadata.json`. Use a new
 version when changing a published package. The `source` object accepts
 either a local Git repository name and full commit, or
 an existing archive with `url`, `sha256` and optional `strip_prefix`.
@@ -90,17 +167,14 @@ Git checkouts for package sources. For Git records, `--sources` points to
 the parent of the repositories. Only committed content enters the archives.
 
 ```sh
-python3 -m registry.publish ../buckmod-registry --sources .. --output dist
+python3 -m registry.publish ../catalog --sources .. --output dist
 python3 -m http.server 8137 --bind 127.0.0.1 --directory dist
 ```
 
-In another terminal, create a disposable project from the same checkout.
-Replace its example manifest with the registry example before attaching
-the loopback catalog.
+For an existing workspace whose resolver supports namespaced dependencies,
+select versions available in this catalog and attach the loopback server.
 
 ```sh
-uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter ../demo
-cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
 python3 -m tools.bootstrap ../demo --registry http://127.0.0.1:8137
 (cd ../demo && ./buck2 run //app:app)
 ```
@@ -112,7 +186,7 @@ roles and cycles. It emits package archives, the snapshot and the version
 history, then replaces `latest.json`. Configure the server to revalidate
 the pointer and retain immutable objects for locked projects.
 
-## Release identity
+## Static release history
 
 Keep `history.json` with the distribution tree. It records the first resolved
 record for each `name@version`, including artifact metadata, aliases, roles
@@ -131,8 +205,8 @@ existing objects and preserves reserved versions.
 
 ## Test
 
-Run these commands in Buckmod with the official data checkout at
-`../buckmod-registry` or set `BUCKMOD_DATA` to its path.
+Run these commands in Buckmod. The static tests use pinned fixtures under
+`registry/tests/fixtures`. Set `BUCKMOD_DATA` to select equivalent test records.
 
 ```sh
 python3 -m unittest discover -v -s registry/tests

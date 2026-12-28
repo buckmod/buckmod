@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 import test_registry
 
-from registry.protocol import ROOT
 from tools.bootstrap import bootstrap, resolve
 
 
@@ -360,31 +359,7 @@ class Bootstrap(test_registry.Workspace):
     def test_resolver_updates_are_independent(self):
         _, requests = self.serve()
         self.publish()
-        self.repo = self.work / "resolver"
-        self.repo.mkdir()
-
-        def git(*args):
-            return subprocess.check_output(
-                [
-                    "git",
-                    "-c",
-                    "user.name=Fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    *args,
-                ],
-                cwd=self.repo,
-                text=True,
-            ).strip()
-
-        git("init", "-q")
-        for name in json.loads((ROOT / "bootstrap.json").read_text()):
-            path = ROOT / name
-            (shutil.copytree if path.is_dir() else shutil.copyfile)(
-                path, self.repo / name
-            )
-        git("add", ".")
-        git("commit", "--no-gpg-sign", "-qm", "Initial resolver")
+        git = self.init_resolver()
         self.project = self.work / "demo"
         self.snapshot_workspace(self.project)
         self.addCleanup(self.buck, "kill")

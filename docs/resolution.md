@@ -1,10 +1,40 @@
 # Resolution and extensions
 
-Buckmod assigns one version and one Cell to each module name. A root
+Buckmod assigns one version and one canonical cell to each package identity. A root
 project can combine registry records and source modules. A registry record
 supplies published dependency edges. A source override supplies a
 `MODULE.bzl` that describes those edges. The root selects the sources,
 build rules and toolchains for the entire graph.
+
+## Package identity and local names
+
+```python
+manifest = module(
+    "app",
+    deps = {"fmt": "acme/fmt@1", "other": "vendor/fmt@2"},
+    overrides = {"acme/fmt": local("checkout")},
+)
+```
+
+The left side names a cell in the declaring package. BUCK files use
+`fmt//:fmt` and `other//:fmt`. The resolver unifies requests by the complete
+`owner/package` on the right, including requests made under different aliases.
+Conflicting versions of one identity fail. Two different owners can publish
+the same repository name. They occupy separate cells. The root keys
+`overrides` and `local_paths` by the complete identity. In this example
+`checkout/MODULE.bzl` declares `module("fmt", ...)`.
+
+The lock records package identities in `[buckmod_packages]`. Generated cell
+names start with the reserved prefix `_bmr_`. The owner and repository
+are separated by two underscores. A published cell keeps its repository
+name as a self alias when that name is available. Explicitly choose a
+different alias for a same-named dependency. Use `mod explain` with a root
+alias or the full identity. Extension hooks see the full identity.
+
+The same selectors work in `dev_deps` and toolchain registrations.
+Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.0")` or pass
+`rules = "buckmod/rules_cpp_toolchain@0.1.0"` to the clangup extension.
+The toolchain role still selects the workspace alias such as `cxx_rules`.
 
 ## Root declaration
 
@@ -54,7 +84,7 @@ A Git library's public manifest determines its direct dependencies and
 so that its `PACKAGE` can load the consuming toolchain. The consuming
 root owns the launcher, command registrations and selected compiler.
 
-A registry maps `name@version` to an object with optional `deps`,
+A registry maps `owner/package@version` to an object with optional `deps`,
 `dev_deps`, `tags`, `rename` and `use_repo` in the same forms. Rule packages
 can request infrastructure through `"platform": ["prelude", "toolchains"]`.
 Declare the names used in explicit loads and default attributes. A macro
@@ -83,7 +113,7 @@ a lowercase 40- or 64-digit hexadecimal commit ID. For 64 digits Buckmod
 sets the Git object format to SHA-256. Keep credentials out of URLs.
 Only use trusted registry snapshots and build rules.
 
-Names are workspace-wide cell names. Use ASCII letters, digits and
+Local aliases and unqualified source names follow Buck2 cell naming rules. Use ASCII letters, digits and
 underscores, with dots and hyphens allowed after the first character.
 Versions also allow a plus sign after the first character. Each version
 is an opaque exact identifier. Local paths use the same name syntax for

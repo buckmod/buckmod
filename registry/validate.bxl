@@ -8,14 +8,14 @@ def _check(ctx):
     projected = {}
     for key, entry in index.items():
         name, _, version = key.partition("@")
-        problem = check_deps({name: version})
+        problem = check_deps({name: version}, identities = True)
         if problem:
             fail(key + ": " + problem)
         if "artifacts" in entry:
             continue
         if key in sources:
             module = sources[key]
-            if module.name != name or module.public.get("version") != version:
+            if module.name != name.split("/")[-1] or module.public.get("version") != version:
                 fail(key + ": source manifest identity mismatch")
             metadata = {k: v for k, v in module.public.items() if k != "version"}
             if any([k in entry for k in metadata]):

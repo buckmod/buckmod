@@ -89,3 +89,62 @@ class Protocol(Workspace):
         self.assertIn("/company.tar.gz", requests)
         self.assertEqual(output.read_text().strip(), "company")
         self.buck("run", "//app:app")
+
+    def test_namespaced_cells(self):
+        self.serve()
+        self.dist.mkdir()
+        data = self.work / "catalog"
+        for owner in ["one", "two"]:
+            path = data / "modules" / owner / "fmt" / "1" / "metadata.json"
+            path.parent.mkdir(parents=True)
+            code = f'genrule(name="id", out="owner", cmd="echo {owner} > $OUT", visibility=["PUBLIC"])'
+            archive = pack({"BUCK": (code.encode(), False)})
+            (self.dist / owner).write_bytes(archive)
+            path.write_text(
+                json.dumps(
+                    {
+                        "source": {
+                            "url": self.origin + "/" + owner,
+                            "sha256": digest(archive),
+                        }
+                    }
+                )
+            )
+        publish(data, self.sources, self.dist, self.origin)
+        self.project = self.work / "consumer"
+        self.copy_project(self.project, catalog=False)
+        self.pin_resolver(self.project)
+        self.addCleanup(self.buck, "kill")
+        module = self.project / "MODULE.bzl"
+        deps = 'deps = {"a":"one/fmt@1", "b":"two/fmt@1", '
+        module.write_text(module.read_text().replace("deps = {", deps, 1))
+        config = self.project / ".buckconfig"
+        config.write_text(
+            config.read_text().replace(
+                "target:rules_cppm//...",
+                "target:a//...->//buck/config:default target:b//...->//buck/config:default target:rules_cppm//...",
+            )
+        )
+        bootstrap(self.project, self.origin)
+        for alias, owner in [("a", "one"), ("b", "two")]:
+            out = self.work / owner
+            self.buck("build", alias + "//:id", "--out", str(out))
+            self.assertEqual(out.read_text().strip(), owner)
+        local = self.project / "checkout"
+        local.mkdir()
+        (local / "MODULE.bzl").write_text(
+            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("fmt", version="2")\n'
+        )
+        (local / "BUCK").write_text(
+            'genrule(name="id", out="owner", cmd="echo edited > $OUT", visibility=["PUBLIC"])'
+        )
+        module.write_text(
+            'load("@buckmod//:defs.bzl", "local")\n'
+            + module.read_text().replace(
+                deps, 'overrides={"one/fmt":local("checkout")}, ' + deps
+            )
+        )
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        self.buck("build", "a//:id", "--out", str(self.work / "edited"))
+        self.assertEqual((self.work / "edited").read_text().strip(), "edited")

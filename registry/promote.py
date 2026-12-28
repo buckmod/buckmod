@@ -63,7 +63,9 @@ def promote(bucket, base, directory, rollback=""):
         if "artifacts" in entry:
             continue
         package = name.split("@")[0]
-        if not re.fullmatch("[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", package):
+        if not re.fullmatch(
+            r"(?:[a-z0-9][a-z0-9-]*/)?[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", package
+        ):
             raise ValueError("unexpected package name")
         checksum = entry["sha256"]
         if not re.fullmatch("[a-f0-9]{64}", checksum):

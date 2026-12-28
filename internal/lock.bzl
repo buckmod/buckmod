@@ -1,10 +1,12 @@
 """The lock is a native .buckconfig.d fragment read by the next Buck2 command."""
 
+load(":identity.bzl", "cell")
+
 FORMAT = "3"
 _MOUNT = ".buckmod/"
 
 def _mapping(aliases):
-    return ",".join([local if local == aliases[local] else local + "=" + aliases[local] for local in sorted(aliases)])
+    return ",".join([local if local == cell(aliases[local]) else local + "=" + cell(aliases[local]) for local in sorted(aliases)])
 
 def external(config, name, entry):
     """Use identical fetch settings during discovery and in the final cell table."""
@@ -27,18 +29,21 @@ def sections(manifest, graph):
             "format": FORMAT,
             "inputs": manifest.digest,
             "toolchains": ",".join(graph.toolchains) or "-",
-            "modules": ",".join(names) or "-",
+            "modules": ",".join([cell(n) for n in names]) or "-",
         },
-        "buckmod_versions": {n: nodes[n].version for n in names},
-        "cells": {n: nodes[n].path or _MOUNT + n for n in names},
+        "buckmod_versions": {cell(n): nodes[n].version for n in names},
+        "cells": {cell(n): nodes[n].path or _MOUNT + cell(n) for n in names},
     }
-    result["cell_mappings"] = {"root": _mapping(graph.root)} | {n: _mapping(nodes[n].aliases) for n in names}
+    packages = {cell(n): n for n in names if "/" in n}
+    if packages:
+        result["buckmod_packages"] = packages
+    result["cell_mappings"] = {"root": _mapping(graph.root)} | {cell(n): _mapping(nodes[n].aliases) for n in names}
     if graph.toolchains:
         bindings = {"root": "root", "prelude": "prelude"}
         for role, row in graph.toolchains.items():
             name = row["module"]
             bindings[role + "_rules"] = name
-            result["buckmod_toolchain_" + role] = row
+            result["buckmod_toolchain_" + role] = row | {"module": cell(name)}
         result["cell_mappings"]["toolchains"] = _mapping(bindings)
     # Include every discovered public manifest, even edges hidden by overrides.
     records = {n: nodes[n].public for n in names if nodes[n].public != None}
@@ -49,7 +54,7 @@ def sections(manifest, graph):
     if remote:
         result["external_cells"] = {}
     for name in remote:
-        external(result, name, nodes[name].entry)
+        external(result, cell(name), nodes[name].entry)
     return result
 
 def render(config):
@@ -95,6 +100,7 @@ def active_config():
         "buck2": ["strict_cell_mappings"],
         "buckmod": ["format", "inputs", "modules", "toolchains"],
         "buckmod_versions": names,
+        "buckmod_packages": names,
         "cells": names,
         "cell_mappings": names + ["root", "toolchains"],
         "external_cells": names,

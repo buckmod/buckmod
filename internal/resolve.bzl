@@ -1,10 +1,11 @@
 """Resolve one version per cell. Return a diagnostic string on invalid input."""
 
+load(":identity.bzl", "edges", "selection")
 load(":toolchains.bzl", "registrations")
 load(":validate.bzl", "bind_imports", "check_deps", "check_entry", "check_root")
 
 def _requests(owner, deps):
-    return [(owner, name, deps[name]) for name in sorted(deps)]
+    return [(owner,) + selection(alias, deps[alias]) for alias in sorted(deps)]
 
 def pin_label(source):
     if type(source) == "string":
@@ -23,7 +24,7 @@ def _select(m, name, request):
     return request
 
 def _manifest_error(name, source, record):
-    if record["name"] != name:
+    if record["name"] != name.split("/")[-1]:
         return "Expected MODULE.bzl to declare {}. Got {}".format(name, record["name"])
     if record.get("pin", source) != source:
         return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
@@ -32,7 +33,7 @@ def _manifest_error(name, source, record):
     if type(public) != "dict" or any([k not in allowed for k in public]):
         return "Invalid public metadata for " + name
     if "version" in public:
-        return check_deps({name: public["version"]})
+        return check_deps({name: public["version"]}, identities = True)
     return None
 
 def _source_error(m, owner, name, source):
@@ -113,6 +114,13 @@ def _expand(m, index, pending, nodes, records, allowed = None):
             if entry.get("dev_only") and allowed != "dev":
                 return label + " is restricted to root dev_deps"
             deps = entry.get("deps", {})
+            if "/" in name:
+                # A short version in a published manifest refers to its own namespace.
+                owner_prefix = name.partition("/")[0] + "/"
+                deps = {k: owner_prefix + k + "@" + v if type(v) == "string" and "@" not in v else v for k, v in deps.items()}
+                error = check_deps(deps, sources = source != None)
+                if error:
+                    return label + ": " + error
             nodes[name] = struct(
                 selected = selected,
                 public = public,
@@ -134,8 +142,9 @@ def _cycle(nodes):
     parents = {name: [] for name in nodes}
     remaining = {}
     for name, node in nodes.items():
-        remaining[name] = len(node.deps)
-        for child in node.deps:
+        children = edges(node.deps)
+        remaining[name] = len(children)
+        for child in children:
             parents[child].append(name)
     leaves = [name for name, n in remaining.items() if n == 0]
     for _ in range(len(nodes)):
@@ -157,7 +166,7 @@ def _cycle(nodes):
             return "Dependency cycle: " + " -> ".join(path[visited[name]:] + [name])
         visited[name] = len(path)
         path.append(name)
-        name = sorted([d for d in nodes[name].deps if d in remaining])[0]
+        name = sorted([d for d in edges(nodes[name].deps) if d in remaining])[0]
 
     return None
 

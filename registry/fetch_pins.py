@@ -10,7 +10,10 @@ from registry.protocol import load, token
 
 def fetch(data, dest, origin):
     records = []
-    for path in sorted((data / "modules").glob("*/*/metadata.json")):
+    modules = data / "modules"
+    for path in sorted(
+        [*modules.glob("*/*/metadata.json"), *modules.glob("*/*/*/metadata.json")]
+    ):
         record = load(path)
         version = token(path.parent.name) if record.get("manifest") else None
         records.append((record["source"], version))

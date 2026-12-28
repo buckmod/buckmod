@@ -144,7 +144,7 @@ declared in that file. A root `overrides` entry replaces a request across
 the graph. See [source selection](docs/resolution.md#source-dependencies)
 for local paths, conflicts and the client protocol needed to discover new cells.
 
-To use a version such as `"calc": "1.0"`, merge a pinned index into the
+To use a version such as `"calc": "acme/calc@1.0"`, merge a pinned index into the
 configuration. The archive contains `index.json` at its cell root. The
 registry can also supply metadata for a project that only ships BUCK files.
 
@@ -326,9 +326,15 @@ the [release file](docs/toolchains.md#use-direct-sources) and run
 The small [unit fixture](tests/fixtures/unit) exposes the single test case
 needed to check development-only edges and flags. Set `BUCKMOD_MTEST` to
 a local mtest checkout to run that case with the full runner. The [registry tests](docs/registry.md#test) exercise committed packages
-with the data in a sibling `buckmod-registry` checkout.
+using the pinned records in `registry/tests/fixtures`.
 
 ## Publisher interface
+
+The [GitHub publishing action](publish/action.yml) publishes a tagged
+repository as `owner/package@version` through GitHub OIDC. A workspace can
+use `deps = {"fmt": "acme/fmt@1.0.0"}` and keep `fmt//:fmt` in BUCK files.
+See [namespace registration and publication](docs/registry.md#publish-from-github).
+
 
 The [publisher](registry/publish.py) validates catalogs using the local
 Starlark files listed in `bootstrap.json`. Only package metadata goes
