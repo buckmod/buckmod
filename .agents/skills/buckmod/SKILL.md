@@ -90,5 +90,7 @@ Register native commands through `buckmod//commands.bxl`. Use the role alias
 `cxx_rules` in workspace adapters and for `cpp explain`. Only the root
 registers implementations. Each official Git repository is a complete cell.
 For a native package set `"manifest": true` in the pinned registry record.
-The publisher reads public edges from that commit. Run native recursion
+Match the exact version in `MODULE.bzl` and the registry directory. Pin the
+commit selected by the package's `v<version>` tag. The publisher reads
+public edges from that commit. Run native recursion
 tests with a protocol v2 client before changing either bootstrap pin.

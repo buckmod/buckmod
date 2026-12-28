@@ -58,11 +58,11 @@ class CppWorkspace(Workspace):
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
         imports = 'load("@buckmod//:defs.bzl", "module", "toolchain", "archive")'
-        registration = 'toolchain("rules_cpp_toolchain", "2")'
+        registration = 'toolchain("rules_cpp_toolchain", "0.1.0")'
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
             imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
-            registration = f'clangup(rules="2", compiler="{release}", host="{host}")'
+            registration = f'clangup(rules="0.1.0", compiler="{release}", host="{host}")'
         overrides = f'{{"calc": archive(**{source!r})}}' if source else "{}"
         files = {
             "BUCK": (self.example / "BUCK").read_text(),
@@ -205,13 +205,13 @@ manifest = module(
         rules = {"rules_cppm": "0.9.0"}
         index = {
             "rules_cppm@0.9.0": self.rules("rules", packages / "rules_cppm"),
-            "rules_cpp_toolchain@2": self.rules(
+            "rules_cpp_toolchain@0.1.0": self.rules(
                 "compiler",
                 packages / "rules_cpp_toolchain",
                 deps=rules,
                 toolchain="cxx",
             ),
-            "cpp_devtools@2": self.rules(
+            "cpp_devtools@0.1.0": self.rules(
                 "checks", packages / "cpp_devtools", dev_only=True, deps=rules
             ),
         }
@@ -263,7 +263,7 @@ manifest = module(
             "app",
             "clang",
             rules | {"calc": "1"},
-            {"cpp_devtools": "2"},
+            {"cpp_devtools": "0.1.0"},
             release=release,
             source=archive if direct else None,
         )
