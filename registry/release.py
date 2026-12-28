@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from registry.protocol import digest, encode, token
 from registry.publish import checkout, pack, project_manifests
+from registry.transport import USER_AGENT
 
 ORIGIN = "https://registry.buckmod.dev"
 
@@ -21,6 +22,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 http = build_opener(NoRedirect)
+http.addheaders = [("User-Agent", USER_AGENT)]
 
 
 def actions_token():
