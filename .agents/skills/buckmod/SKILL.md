@@ -11,16 +11,11 @@ existing checkout inspect `.buckconfig`, `MODULE.bzl` and
 `.buckconfig.d/buckmod`. The optional `.buckconfig.d/registry` selects an
 independent package snapshot.
 Use the project's DotSlash launcher for compatible cell mappings and
-workspace commands. Check the root `[commands]` and `./buck2 mod --help`.
-
-Keep the resolver cell available before the first lock. Keep the
-bootstrap `mod` group in the root configuration. For optional tools,
-inspect the root manifest's `commands` catalog, keyed by local direct
-dependency aliases or toolchain roles such as `cxx_rules`. Dependency
-registrations apply only in their own workspaces. Grant only
-`mod.resolve` the `.buckconfig.d/modules.lock` output. Ignore
-`/.buck2-commands/` in Git and keep it readable by Buck2. See
-[workspace commands](../../../README.md#workspace-commands).
+workspace command groups. Verify `[command_groups]` and `./buck2 mod --help`.
+Keep `mod = buckmod//catalog.bxl:commands` available before the first lock.
+Grant only `mod.resolve` the `.buckconfig.d/modules.lock` output.
+Use direct root aliases for command providers. Ignore `/.buck2-commands/`
+in Git and keep it readable by Buck2. See [workspace commands](../../../README.md#workspace-commands).
 
 ## Build or update a checkout
 
@@ -34,12 +29,11 @@ overlay merges keys and can preserve removed cells.
 ./buck2 mod check
 ```
 
-When command names or providers change, run `./buck2 mod commands` after
-resolution and before checking. Capture stdout in a temporary file outside
-`.buckconfig.d`, then replace `.buckconfig.d/buckmod-commands` on success.
-Review and commit that fragment. The next CLI invocation picks it up.
-Use leaf help to verify the BXL function. See
-[command synchronization](../../../README.md#synchronize-optional-commands).
+Run `./buck2 cpp --help` after changing providers. The root delegates `cpp`
+to `cpp_devtools//commands.bxl:commands` and registers `cpp.explain`
+separately through `cxx_rules`. Remove the development dependency and
+resolve again to keep only the toolchain command. A dependency's own
+workspace commands and Buckmod pin stay local to its workspace.
 
 Registry-only projects can also use `./buck2 bxl buckmod//mod.bxl:resolve`
 to print a complete replacement lock and `:check` to verify it.
@@ -82,15 +76,15 @@ Install Git, uv, DotSlash and a C++ toolchain. Review the template before
 granting task execution. Run from the parent of the destination directory.
 
 ```sh
-uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+uvx copier copy --trust --defaults gh:buckmod/buck2-cpp-starter demo
 cd demo
 ./buck2 run //app:app
 ./buck2 test //...
 ```
 
 Pass `--data project_name=calc` to override the directory name. Copier
-resolves Git dependencies, synchronizes commands and verifies the lock.
-Commit the answers file and all three bootstrap and generated fragments.
+resolves Git dependencies and verifies the lock.
+Commit the answers file and the resolver pin and lock.
 For template updates between tags start with a clean checkout, review
 the template and run `uvx copier update --trust`. Check the resulting diff.
 
@@ -118,7 +112,7 @@ namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
 qualified selectors before switching an older starter to the registry.
 
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
-`buck2-cpp-starter` v0.1.0 and the three C++ rule repositories,
+`buck2-cpp-starter` v0.2.0 and the three C++ rule repositories,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
 working trees. Set `BUCK2` to the absolute path of the patched client and
 `BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run
@@ -126,7 +120,7 @@ working trees. Set `BUCK2` to the absolute path of the patched client and
 in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.
 
-Register native commands through `buckmod//commands.bxl`. Use the role alias
+Register native commands through `buckmod//catalog.bxl:commands`. Use the role alias
 `cxx_rules` in workspace adapters and for `cpp explain`. Only the root
 registers implementations. Each official Git repository is a complete cell.
 For publication, register the GitHub owner once

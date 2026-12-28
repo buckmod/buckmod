@@ -1,11 +1,9 @@
-load("//buck:commands.bzl", "COMMANDS")
 load("@buckmod//:defs.bzl", "module")
 load("@buckmod//extensions:clangup.bzl", "clangup")
 load("//:versions.json", versions = "value")
 
 manifest = module(
     "demo",
-    commands = COMMANDS,
     platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": versions["rules_cppm"]},
     dev_deps = {"cpp_devtools": versions["cpp_devtools"]},

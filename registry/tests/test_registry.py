@@ -167,11 +167,6 @@ class Workspace(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def sync_commands(self):
-        subprocess.run(
-            ["./buck/sync-commands"], cwd=self.project, check=True, capture_output=True
-        )
-
     def bxl(self, name, *args, mode=None):
         flags = ["-m", mode] if mode else []
         return json.loads(
@@ -237,7 +232,6 @@ class Registry(Workspace):
         cfg.mkdir()
         self.install(cfg, pins)
         self.buck("mod", "resolve")
-        self.sync_commands()
         self.buck("mod", "check")
         self.assertIn("rules_cppm", self.buck("mod", "graph"))
         self.assertIn("rules_cppm", self.buck("mod", "explain", "rules_cppm"))
@@ -360,7 +354,6 @@ class Registry(Workspace):
         cfg.mkdir()
         self.install(cfg, self.publish())
         (cfg / "modules.lock").write_text(self.buck("bxl", "buckmod//mod.bxl:resolve"))
-        self.sync_commands()
         self.buck("bxl", "buckmod//mod.bxl:check")
         self.buck("kill")
 
@@ -446,12 +439,16 @@ class Registry(Workspace):
         self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
         self.assertEqual(requests, [])
         self.buck("mod", "resolve")
-        self.sync_commands()
-        self.assertIn("compdb", self.buck("cpp", "--help"))
+        self.assertRegex(self.buck("--help"), r"(?m)^  cpp\s")
         lock = (configs / "modules.lock").read_text()
         self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
         self.assertCountEqual(requests, ["/" + snapshot_key(pins["sha256"])])
+        requests.clear()
+        self.assertIn("compdb", self.buck("cpp", "--help"))
+        self.assertEqual(
+            requests, [urlsplit(index[STARTER["cpp_devtools"]]["url"]).path]
+        )
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path

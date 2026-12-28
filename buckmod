@@ -57,7 +57,7 @@ def run(buck, stage, command, extra):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("command", choices=["resolve", "check", "commands", "graph", "explain"])
+    parser.add_argument("command", choices=["resolve", "check", "graph", "explain"])
     args, options = parser.parse_known_args()
     extra = []
     if args.command == "explain":

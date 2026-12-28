@@ -91,9 +91,9 @@ class Sources(Workspace):
                 "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
                 "dev.private = private_cli//never.bxl:bad\n"
             )
-            self.assertIn("resolve", self.buck("mod", "--help"))
             self.assertNotIn("dev ", self.buck("--help"))
             self.assertEqual(self.requests, [])
+            self.assertIn("resolve", self.buck("mod", "--help"))
         self.run_mod("resolve")
         if NATIVE:
             self.assertEqual(self.requests, ["/buckmod.tar.gz"])

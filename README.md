@@ -21,7 +21,7 @@ Choose a new directory outside any Buck2 workspace. Review the template
 before using `--trust`, which allows Copier to run its setup commands.
 
 ```sh
-uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+uvx copier copy --trust --defaults gh:buckmod/buck2-cpp-starter demo
 cd demo
 ./buck2 mod graph
 ./buck2 run //app:app
@@ -43,13 +43,11 @@ check alone cannot identify missing imports in a library's `PACKAGE`.
 
 ## Run the example
 
-Install [DotSlash](https://dotslash-cli.com/) and run the checked-in
-`./buck2` launcher. It pins [Buck2 2026-12-15-clangup.3](https://github.com/buckmod/clangup/tree/main/tools/buck2)
-with workspace commands, HTTP archive cells and strict cell mappings.
-DotSlash downloads the host archive from R2 on first use and verifies
-its SHA-256 digest.
-Use this launcher for every workspace command so build files and BXL
-agree on which dependency names are visible.
+Use a [Buck2 build](https://github.com/buckmod/clangup/tree/main/tools/buck2)
+with workspace command groups, HTTP archive cells and strict cell mappings.
+Check `./buck2 mod --help` for the resolver commands. With a local client
+build, use its path in place of `./buck2` and set `BUCK2` to that absolute
+path for the Python test suite. Use the same build throughout a workspace.
 
 The sample uses a local registry and local source trees.
 
@@ -179,107 +177,50 @@ Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
 
 ## Workspace commands
 
-With the workspace command patch in `2026-12-15-clangup.3`, the root can
-register the resolver directly. Pin a Buckmod cell that exports the
-[command entries](commands.bxl) in the bootstrap configuration so
-`resolve` works before the first lock exists. Add these sections to the
-root `.buckconfig` and add `/.buck2-commands/` to `.gitignore`.
+The root delegates a group name to a cell in its own build mapping. Configure
+the [Buckmod catalog](catalog.bxl) on the bootstrap cell so that even the
+first resolve can run. Only the root grants a command permission to write a
+lock. Ignore `/.buck2-commands/` in Git and keep it readable by Buck2.
 
 ```ini
+[command_groups]
+mod = buckmod//catalog.bxl:commands
+cpp = cpp_devtools//commands.bxl:commands
+
 [commands]
-mod.resolve = command buckmod//commands.bxl:resolve
-mod.check = command buckmod//commands.bxl:check
-mod.commands = command buckmod//commands.bxl:commands
-mod.graph = command buckmod//commands.bxl:graph
-mod.explain = command buckmod//commands.bxl:explain
+cpp.explain = cxx_rules//explain.bxl:explain
 
 [command_outputs]
 mod.resolve = .buckconfig.d/modules.lock
 ```
 
+The C++ entries are optional. The project selects `cpp_devtools` in
+`dev_deps` and a C++ toolchain in `toolchains`. After `./buck2 mod resolve`,
+the next invocation sees the available providers. Removing the development
+dependency hides its commands while the toolchain still supplies
+`cpp explain`. A library's registrations apply only in its own workspace.
+
 ```sh
 ./buck2 mod --help
 ./buck2 mod resolve
 ./buck2 mod check
-./buck2 mod graph
-./buck2 mod explain calc
+./buck2 cpp --help
+./buck2 cpp compdb --target root//app:app --source-only true
 ```
 
-The root keeps the `mod` group and its single output grant available
-before the first lock. The client reads the command table before BXL
-runs. It ignores registrations from `*.lock` files and dependency
-workspaces. Keep other permanent project commands in the root configuration.
-
-### Synchronize optional commands
-
-Use the root `module()` declaration to associate command names with their
-providers. A catalog entry activates when the provider is a direct
-`deps` or `dev_deps` alias, or a registered toolchain alias such as
-`cxx_rules`. With `rename`, use the local alias. The catalog can stay in
-a project-owned Starlark file while the root adds or removes tools.
-
-```python
-commands = {
-    "cxx_rules": {"cpp.explain": "explain.bxl:explain"},
-    "cpp_devtools": {
-        "cpp.compdb": "ide.bxl:compdb",
-        "cpp.ci": "check.bxl:ci",
-    },
-},
-```
-
-Pass this argument to `module(...)`. Choose a group distinct from Buck2
-built-ins, their aliases and `mod`. Each value names an ordinary BXL
-function relative to its provider. Only the root selects these functions.
-A library's own commands stay private when another workspace imports it.
-
-Run `./buck2 mod resolve` after dependency changes. When adding or removing
-commands or their providers, also replace the complete command fragment.
-Run these commands from the workspace root. Buck2 reads every file in
-`.buckconfig.d`, so stage the result outside that directory.
-
-```sh
-(
-    set -e
-    tmp=$(mktemp .buckmod-commands.XXXXXX)
-    trap 'rm -f "$tmp"' EXIT
-    ./buck2 mod commands > "$tmp"
-    mv "$tmp" .buckconfig.d/buckmod-commands
-    ./buck2 mod check
-)
-```
-
-Review and commit `.buckconfig.d/buckmod-commands` with the manifest and
-lock. The next invocation sees the new names in help and completion.
-Removing a provider drops its commands from the generated fragment.
-Changing only an implementation revision keeps the same registration
-when the alias and function names stay the same. Command-only edits
-leave the dependency lock unchanged.
-
-`mod check` verifies the fragment bytes and active settings, including
-conflicting local overrides and unexpected output grants. It leaves BXL
-loading to the client. Use leaf help to check that a provider exports
-the named function.
-
-```sh
-./buck2 cpp compdb --help
-./buck2 cpp compdb -m release --target root//app:app --source-only true
-./buck2 cpp ci --target root//app:app --deps true
-```
-
-Group help and shell completion use local registrations. A direct BXL
-entry such as `cpp compdb` loads its provider for typed argument help.
-Use `--` to pass a flag that Buck2 would otherwise consume. See the
-[client protocol](https://github.com/buckmod/clangup/tree/main/tools/buck2)
-and [loading boundaries](docs/resolution.md#loading-boundaries).
+Top-level help reads local registrations. Group help loads the selected
+provider's catalog and may fetch its cell. The catalog lists cell-relative
+BXL entries. Buckmod keeps it independent of the root manifest so that help
+works while editing a broken declaration. Direct entries accept typed BXL
+arguments. Use `--` to pass flags that Buck2 would otherwise consume.
+See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buck2).
 
 ## Inspect and verify
 
 | Workspace command | Result |
 | --- | --- |
 | `./buck2 mod resolve` | Replace the lock if its contents changed. |
-| `./buck2 mod check` | Verify the lock, command fragment, effective settings and registered cells. |
-| `./buck2 mod commands` | Print the complete root command fragment for the selected providers. |
+| `./buck2 mod check` | Verify the lock, effective settings and registered cells. |
 | `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
@@ -290,7 +231,7 @@ command protocol v2. For older clients use the Python 3
 `./buck2` by default and accepts a `BUCK2` executable override.
 Registry-only projects can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
-The corresponding BXL commands are `:check`, `:commands`, `:graph` and `:explain -- --name calc`.
+The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
 
 Run `./buck2 mod check` in CI before building, with the same configuration overrides
 as the build. It recomputes the graph and compares the entire file with
@@ -313,7 +254,7 @@ publication and the responsibilities of each cell.
 
 [Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
-place `buck2-cpp-starter` (v0.1.0), `rules_cppm`, `rules_cpp_toolchain` and
+place `buck2-cpp-starter` (v0.2.0), `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
@@ -339,7 +280,7 @@ See [namespace registration and publication](docs/registry.md#publish-from-githu
 The [publisher](registry/publish.py) validates catalogs using the local
 Starlark files listed in `bootstrap.json`. Only package metadata goes
 into the snapshot.
-Register commands through `commands.bxl`. The public `validation.bzl`
+Register the resolver group through `catalog.bxl`. The public `validation.bzl`
 exports `check_deps`, `check_entry` and `bind_imports` for checking
 catalog records. The checks return a diagnostic string on failure.
 Pass a copy of the dependencies to `bind_imports`, which adds extension

@@ -215,7 +215,7 @@ BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py -v
 ```
 
-Check out `buck2-cpp-starter` at v0.1.0 alongside the three rule repositories.
+Check out `buck2-cpp-starter` at v0.2.0 alongside the three rule repositories.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The snapshot tests start a temporary

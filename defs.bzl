@@ -51,7 +51,6 @@ def module(
         deps = {},
         dev_deps = {},
         toolchains = [],
-        commands = {},
         overrides = {},
         local_paths = {},
         tags = {},
@@ -97,7 +96,6 @@ def module(
     return struct(
         toolchains = toolchains,
         extensions = extensions,
-        commands = commands,
         digest = digest,
         registry_pin = _REGISTRY,
         sources = sources,

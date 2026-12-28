@@ -8,7 +8,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from test_http import COMMANDS, NATIVE, ROOT, Workspace
+from test_http import NATIVE, ROOT, Workspace
 
 
 def tree(directory):
@@ -46,10 +46,7 @@ class CppWorkspace(Workspace):
     ):
         config = self.config(resolver, index, name + "-index")
         if NATIVE:
-            config += (
-                "[commands]\ncpp.compdb = cpp_devtools//ide.bxl:compdb\n"
-                "cpp.check = cpp_devtools//check.bxl:all\n"
-            )
+            config += "[command_groups]\ncpp = cpp_devtools//commands.bxl:commands\n"
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
             for cell in ("", "prelude", "rules_cppm", "toolchains")
@@ -101,7 +98,7 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             path.write_text(text)
         if source or NATIVE:
             if source and NATIVE:
-                self.buck("cpp", "compdb", "--help", error="unknown cell alias")
+                self.buck("cpp", "compdb", "--help", error="unrecognized subcommand")
             self.run_mod("resolve")
             self.run_mod("check")
             files[".buckconfig.d/modules.lock"] = (
@@ -145,18 +142,11 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
 manifest = module(
     "demo",
-    commands = {{
-        "cpp_devtools": {{"cpp.compdb": "ide.bxl:compdb"}},
-        "cxx_rules": {{"cpp.explain": "explain.bxl:explain"}},
-    }},
     deps = {{"rules_cppm": archive(**{rules!r})}},
     dev_deps = {{"cpp_devtools": archive(**{checks!r})}},
     toolchains = [toolchain("rules_cpp_toolchain", local("compiler"))],
 )
 """)
-        config = self.root / ".buckconfig"
-        config.write_text(config.read_text().partition("[commands]")[0] + COMMANDS)
-        (cfg / "buckmod-commands").write_text(self.run_mod("commands"))
         self.run_mod("resolve")
         self.run_mod("check")
         settings = configparser.ConfigParser(interpolation=None)
@@ -234,7 +224,7 @@ manifest = module(
                 deps=rules,
                 toolchain="cxx",
             ),
-            "cpp_devtools@0.1.1": self.rules(
+            "cpp_devtools@0.1.2": self.rules(
                 "checks", packages / "cpp_devtools", dev_only=True, deps=rules
             ),
         }
@@ -286,7 +276,7 @@ manifest = module(
             "app",
             "clang",
             rules | {"calc": "1"},
-            {"cpp_devtools": "0.1.1"},
+            {"cpp_devtools": "0.1.2"},
             release=release,
             source=archive if direct else None,
         )

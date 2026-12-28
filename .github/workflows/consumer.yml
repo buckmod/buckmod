@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/cpp_devtools
-          ref: 6ab01894d319ad0fde92104b675524eb0e55d23a
+          ref: 07ef34c14e1fde63b23dc1f025a7c8937172caeb
           path: cpp_devtools
           fetch-depth: 0
           persist-credentials: false

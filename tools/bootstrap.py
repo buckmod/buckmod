@@ -13,8 +13,6 @@ from registry.protocol import discover
 
 def resolve(project):
     subprocess.run(["./buck2", "mod", "resolve"], cwd=project, check=True)
-    if (project / "buck/sync-commands").is_file():
-        subprocess.run(["./buck/sync-commands"], cwd=project, check=True)
     subprocess.run(["./buck2", "mod", "check"], cwd=project, check=True)
 
 
@@ -32,7 +30,6 @@ def refresh(project, changes):
             for path in (
                 *changes,
                 directory / "modules.lock",
-                directory / "buckmod-commands",
             )
         }
         try:

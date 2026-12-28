@@ -29,7 +29,6 @@ class SDK(test_registry.Workspace):
     def resolve(self):
         lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
         (self.cfg / "modules.lock").write_text(lock)
-        self.sync_commands()
         self.buck("bxl", "buckmod//mod.bxl:check")
         return {
             k: json.loads(v)

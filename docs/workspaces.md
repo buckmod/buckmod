@@ -10,10 +10,10 @@ Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/
 and a local C++ toolchain. The default uses Clang with libc++, LLD and
 clang-scan-deps. Run Copier from the parent of a new project directory.
 Review the selected template before granting `--trust`. It runs
-`./buck2 mod resolve`, `./buck/sync-commands` and `./buck2 mod check`.
+`./buck2 mod resolve` and `./buck2 mod check`.
 
 ```sh
-uvx copier copy --trust --defaults --vcs-ref v0.1.0 gh:buckmod/buck2-cpp-starter demo
+uvx copier copy --trust --defaults gh:buckmod/buck2-cpp-starter demo
 cd demo
 ./buck2 run //app:app
 ./buck2 test //...
@@ -22,50 +22,31 @@ cd demo
 The destination directory supplies the module name. Pass
 `--data project_name=calc` to choose another. For a manual review use
 `--skip-tasks` instead of `--trust`, inspect the files and run the
-three setup commands yourself. On Linux, append
+two setup commands yourself. On Linux, append
 `-c rules_cppm.compiler=gcc` to run or test with GCC.
 
 The starter pins the resolver commit in `.buckconfig.d/buckmod` and the
 three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
-launcher, manifest, resolver pin, `.buckconfig.d/buckmod-commands` and
+launcher, manifest, resolver pin and
 `.buckconfig.d/modules.lock`. New checkouts build directly. For template
 updates between tags, run `uvx copier update --trust` in a clean Git
 worktree after reviewing the target revision. Check the diff and rerun
 the workspace tests.
 
 Libraries can select `toolchains//:asan` to follow the root project's
-address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/toolchains/workspace.bzl)
+address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
 
 ## Manage workspace commands
 
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/.buckconfig) registers the `mod`
-group so that resolution works in a fresh workspace. The
-[command catalog](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/commands.bzl) maps local provider
-aliases to BXL functions. The starter passes it to `module(commands = COMMANDS, ...)`.
-The root C++ toolchain supplies `cpp explain` through `cxx_rules`. Removing
-`cpp_devtools` from `dev_deps` disables the other C++ commands.
-
-After adding or removing a provider, run the following from the project root.
-
-```sh
-./buck2 mod resolve
-./buck/sync-commands
-./buck2 mod check
-./buck2 cpp --help
-```
-
-The [sync script](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/buck/sync-commands) stages the output of
-`./buck2 mod commands` outside the configuration directory and replaces
-`.buckconfig.d/buckmod-commands` only after successful generation.
-Commit the fragment and lock. A change to command names alone needs
-only synchronization and verification. A dependency revision update with
-the same command bindings needs only resolution and verification.
-
-Buck2 reads command names before loading BXL. Until the fragment is
-synchronized, help still lists the previous names. `mod check` detects
-stale registrations and conflicting configuration. Run the command or its
-leaf help to check the actual provider implementation.
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig)
+delegates `mod` to the bootstrap resolver and `cpp` to the development
+dependency. The toolchain supplies a separate `cpp explain` command.
+Run `./buck2 mod resolve` after changing providers and commit the updated
+manifest and lock. Run `./buck2 mod check` to verify the graph and
+`./buck2 cpp --help` to inspect the commands still available. A provider
+upgrade can add commands inside its group. Only the root can grant a
+specific command permission to write a lock.
 
 ## Share a library through Git
 
@@ -121,8 +102,8 @@ python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
 
 The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
-Commit both bootstrap fragments, the updated manifest, any version list,
-the lock and the command registrations.
+Commit both bootstrap fragments, the updated manifest, any version list
+and the lock.
 
 ## Update a project
 
@@ -140,7 +121,7 @@ python3 -m tools.bootstrap ../demo --resolver-commit "$COMMIT"
 An explicit snapshot bypasses `latest.json`. Use `--registry URL` with
 `--snapshot SHA256` to pin the first snapshot. A resolver update uses a
 full commit from the configured Git origin and keeps the registry pin.
-The client resolves dependencies, synchronizes commands and verifies
+The client resolves dependencies and verifies
 the lock. It restores changed fragments on failure. Keep builds idle
 during an update and review the resulting diff.
 
@@ -148,8 +129,8 @@ during an update and review the resulting diff.
 
 Install DotSlash, Python and a local Clang toolchain with libc++, LLD,
 clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
-build supporting workspace commands, strict mappings and HTTP archive cells.
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/.buckconfig) binds `mod` to the
+build supporting workspace command groups, strict mappings and HTTP archive cells.
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig) binds `mod` to the
 bootstrap resolver so it can create the first lock. The lock then makes
 the selected toolchain available to `cpp explain` and loads the root's
 `cpp_devtools` development dependency for editor and check commands.
@@ -158,14 +139,13 @@ Run `./buck2 mod --help` or `./buck2 cpp --help` to list the commands.
 ```sh
 cd ../demo
 ./buck2 mod resolve
-./buck/sync-commands
 ./buck2 mod check
 ./buck2 mod graph
 ./buck2 run //app:app
 ./buck2 run //app:app -m release
 ```
 
-Keep the bootstrap pins, root [BUCK](https://github.com/buckmod/buck2-cpp-starter/blob/v0.1.0/BUCK) and lock with
+Keep the bootstrap pins, root [BUCK](https://github.com/buckmod/buck2-cpp-starter/blob/main/BUCK) and lock with
 the project. The root package lets Buckmod track the lock as a source
 file. A fresh checkout can build directly from the lock. Run `./buck2 mod check`
 in CI to catch stale settings. The execution platform may load rule cells

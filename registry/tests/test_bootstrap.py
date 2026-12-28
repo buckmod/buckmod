@@ -35,7 +35,7 @@ class Bootstrap(test_registry.Workspace):
         cfg = self.project / ".buckconfig.d"
         self.assertEqual(
             {p.name for p in cfg.iterdir()},
-            {"modules.lock", "buckmod", "buckmod-commands"},
+            {"modules.lock", "buckmod"},
         )
         lock = (cfg / "modules.lock").read_text()
         settings = configparser.ConfigParser(interpolation=None)
@@ -71,35 +71,23 @@ class Bootstrap(test_registry.Workspace):
         self.project = self.work / "consumer"
         self.git_workspace(self.project)
         self.addCleanup(self.buck, "kill")
-        cfg = self.project / ".buckconfig.d"
-        fragment = cfg / "buckmod-commands"
-        previous = fragment.read_bytes()
-        before = fragment.stat().st_ino
-        self.sync_commands()
-        self.assertEqual(fragment.stat().st_ino, before)
+        self.assertIn("compdb", self.buck("cpp", "--help"))
         manifest = self.project / "MODULE.bzl"
         original = manifest.read_text()
-        manifest.write_text(original.replace("commands = COMMANDS", "commands = 0"))
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.sync_commands()
-        self.assertEqual(fragment.read_bytes(), previous)
+        manifest.write_text("invalid(")
+        self.assertIn("resolve", self.buck("mod", "--help"))
         manifest.write_text(
             original[: original.index("    dev_deps =")]
             + original[original.index("    toolchains =") :]
         )
         self.buck("mod", "resolve")
-        with self.assertRaisesRegex(AssertionError, "Stale workspace command fragment"):
-            self.buck("mod", "check")
-        self.sync_commands()
         self.buck("mod", "check")
         self.assertNotIn("compdb", self.buck("cpp", "--help"))
         self.buck("cpp", "explain", "--target", "root//app:app")
         self.buck("run", "//app:app")
         manifest.write_text(original)
         self.buck("mod", "resolve")
-        self.sync_commands()
         self.buck("mod", "check")
-        self.assertEqual(fragment.read_bytes(), previous)
         self.assertIn("compdb", self.buck("cpp", "--help"))
 
     def test_git_library(self):
@@ -173,10 +161,6 @@ class Bootstrap(test_registry.Workspace):
 
         http_lock = lock(snapshot)
         git_lock = lock(git)
-        commands = ".buckconfig.d/buckmod-commands"
-        self.assertEqual(
-            (snapshot / commands).read_bytes(), (git / commands).read_bytes()
-        )
         self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
         self.assertEqual(
             dict(git_lock["cell_mappings"]), dict(http_lock["cell_mappings"])
@@ -325,13 +309,11 @@ class Bootstrap(test_registry.Workspace):
         with self.assertRaises(subprocess.CalledProcessError):
             bootstrap(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
-        # A conflicting local command fails after both generated files have changed.
+        # A conflicting configuration must roll back both the registry and lock.
         cfg = lock.parent
-        fragment = cfg / "buckmod-commands"
-        commands = fragment.read_bytes()
         settings = (cfg / "registry").read_bytes()
         local = self.project / ".buckconfig.local"
-        local.write_text("[commands]\ncpp.explain = cxx_rules//wrong.bxl:wrong\n")
+        local.write_text("[buckmod]\ninputs = stale\n")
         module.write_text(
             "".join(
                 line for line in original.splitlines(True) if "dev_deps =" not in line
@@ -340,7 +322,6 @@ class Bootstrap(test_registry.Workspace):
         with self.assertRaises(subprocess.CalledProcessError):
             bootstrap(self.project, self.origin)
         local.unlink()
-        self.assertEqual(fragment.read_bytes(), commands)
         self.assertEqual(lock.read_bytes(), before)
         self.assertEqual((cfg / "registry").read_bytes(), settings)
         module.write_text(

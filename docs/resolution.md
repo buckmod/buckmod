@@ -95,7 +95,7 @@ A record marked `"toolchain": "cxx"` requires an explicit root registration.
 A record marked `"dev_only": true` can only be a direct root development
 dependency. Both restrictions apply to extension outputs and local paths.
 Records with `artifacts` supply toolchain inputs. The resolver rejects attempts
-to import them as source cells. The root owns `commands`, `toolchains`, `extensions`,
+to import them as source cells. The root owns `toolchains`, `extensions`,
 `overrides`, `local_paths` and `bootstrap`. Omit these fields from published
 module records.
 
@@ -162,7 +162,7 @@ manifest = module(
 
 Buckmod reads the public name, optional version, dependencies, aliases,
 tags, extension imports, platform imports and role. Only the root chooses
-development dependencies, toolchain registrations, overrides, commands and
+development dependencies, toolchain registrations, overrides and
 extension implementations. Declare a development tool with `dev_only = True`
 and a compiler package with `toolchain_role = "cxx"`.
 
@@ -215,13 +215,12 @@ the same settings as `:resolve`. It checks the following views of that selection
 | Effective configuration | Missing or changed versions, mappings, strict mode, source pins, toolchain roles, artifacts and ordered SDK profiles. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
 | Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cells `buckmod` and `registry` can use this layout. Keep independent project cells outside it. |
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
-| Root `.buckconfig.d/buckmod-commands` | Missing or stale command bindings, edits masked by another layer, and conflicting effective command settings. |
 
-The [command catalog](../README.md#synchronize-optional-commands) belongs
-to the root. Buckmod verifies it separately from the dependency digest.
-The CLI chooses command names from the initial root configuration, before
-applying invocation flags. A `--config-file` passed to BXL cannot introduce
-a new command name for the current invocation.
+[Command groups](../README.md#workspace-commands) follow the root cell mapping.
+Only the consuming workspace registers groups. A source dependency's
+`MODULE.bzl` loads the consuming resolver during discovery, so every symbol
+it imports must exist in that resolver, including symbols used only for local
+development. Published registry records carry the public metadata directly.
 
 The file check uses a Buck2 source artifact and a BXL dynamic action.
 Keep a build file at the project root so Buck2 can assign the lock to a

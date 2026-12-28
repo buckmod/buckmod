@@ -83,7 +83,7 @@ load("@buckmod//:defs.bzl", "module", "toolchain")
 manifest = module(
     "app",
     deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
-    dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.1"},
+    dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.2"},
     toolchains = [toolchain("buckmod/rules_cpp_toolchain", "0.1.1")],
 )
 ```
@@ -96,7 +96,7 @@ the compiler, library and developer tools.
 | --- | --- |
 | `buckmod/rules_cppm@0.9.2` | `"platform": ["prelude", "toolchains"]` |
 | `buckmod/rules_cpp_toolchain@0.1.1` | `"toolchain": "cxx", "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
-| `buckmod/cpp_devtools@0.1.1` | `"dev_only": true, "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
+| `buckmod/cpp_devtools@0.1.2` | `"dev_only": true, "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
 
 The resolver rejects two implementations of the same role. A project
 can register distinct roles together. `toolchains//` sees the root,
@@ -116,7 +116,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.1.0) for a complete workspace.
+detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.2.0) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds

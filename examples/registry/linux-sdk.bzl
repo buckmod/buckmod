@@ -1,4 +1,3 @@
-load("//buck:commands.bzl", "COMMANDS")
 load("@buckmod//:defs.bzl", "module")
 load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
 load("//:versions.json", versions = "value")
@@ -9,7 +8,6 @@ _EL8 = "el8@2026.12.1-1"
 
 manifest = module(
     "demo",
-    commands = COMMANDS,
     platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": versions["rules_cppm"]},
     dev_deps = {"cpp_devtools": versions["cpp_devtools"]},
