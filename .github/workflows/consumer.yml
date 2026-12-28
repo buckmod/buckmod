@@ -25,25 +25,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/registry
-          ref: 8db3916f437767abba13e0613df472182f87c3ec
+          ref: 5b45bf64ff6333fd4aaf68016eafe2da3e0fd748
           path: buckmod-registry
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/rules_cppm
-          ref: 99c673f28721deeadbfb4112a2ff688addfec669
+          ref: ad3924e53f4d702c5d421891b05fc25c49c1db82
           path: rules_cppm
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/rules_cpp_toolchain
-          ref: b100f4290a0f59806d153a4a9e22fd60f1d81ae9
+          ref: 674c3561be913c792e4afef424f9dda11f909868
           path: rules_cpp_toolchain
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/cpp_devtools
-          ref: f7b85037dcab84716df02b5c9998af763d6fb082
+          ref: c7f87223288846dbf8b88f1e6dbfa2539c928eec
           path: cpp_devtools
           persist-credentials: false
       - name: Install DotSlash
@@ -54,6 +54,7 @@ jobs:
       - name: Check the resolver and committed sample lock
         working-directory: buckmod
         run: |
+          ./buck2 --version
           ./buck2 bxl //tests/resolve.bxl:test
           ./buck2 mod check
           ./buck2 bxl //mod.bxl:resolve > /tmp/sample.lock
