@@ -41,11 +41,12 @@ class CppWorkspace(Workspace):
             self.archive(name, tree(path)), platform=["prelude", "toolchains"], **fields
         )
 
-    def project(
-        self, resolver, index, name, compiler, deps, dev_deps, release=None, source=None
-    ):
-        config = self.config(resolver, index)
-        config += "[command_groups]\ncpp = cpp_devtools//commands.bxl:commands\n"
+    def project(self, index, name, compiler, deps, dev_deps, release=None, source=None):
+        config = self.config(index)
+        config += (
+            "[bxl_aliases]"
+            + (self.example / ".buckconfig").read_text().split("[bxl_aliases]")[1]
+        )
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
             for cell in ("", "prelude", "rules_cppm", "toolchains")
@@ -58,7 +59,7 @@ class CppWorkspace(Workspace):
         registration = 'toolchain("rules_cpp_toolchain", "0.1.2")'
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
-            imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
+            imports += '\nload("//buck:clangup.bzl", "clangup")'
             registration = (
                 f'clangup(rules="0.1.2", compiler="{release}", host="{host}")'
             )
@@ -91,12 +92,16 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             files["app/BUCK"] = files["app/BUCK"].replace(
                 "//math:math", "calc//math:math"
             )
+        if release:
+            files["buck/clangup.bzl"] = (
+                self.packages / "rules_cpp_toolchain/clangup.bzl"
+            ).read_text()
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         if source:
-            self.buck("cpp", "compdb", "--help", error="unrecognized subcommand")
+            self.buck("bxl", "compdb", "--", "--help", error="unknown cell alias")
         self.run_mod("resolve", "--records", "records.json")
         self.run_mod("check")
         files[".buckconfig.d/modules.lock"] = (
@@ -114,7 +119,6 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
                 ".github",
                 "buck-out",
                 ".buckconfig.*",
-                ".buck2-commands",
                 ".buckmod",
             ),
         )
@@ -134,12 +138,6 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             file.write_text(data)
         cfg = self.root / ".buckconfig.d"
         cfg.mkdir()
-        (cfg / "buckmod").write_text(
-            "[external_cells]\nbuckmod = archive\n\n"
-            "[cell_mappings]\nbuckmod = root\n\n"
-            "[external_cell_buckmod]\n"
-            + "".join(f"{k} = {v}\n" for k, v in self.resolver().items())
-        )
         (
             self.root / "MODULE.bzl"
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
@@ -154,14 +152,14 @@ manifest = module(
         self.run_mod("check")
         settings = configparser.ConfigParser(interpolation=None)
         settings.read(
-            [self.root / ".buckconfig", cfg / "buckmod", cfg / "modules.lock"]
+            [self.root / ".buckconfig", cfg / "modules.lock"]
         )
         self.assertNotIn("registry", settings["cells"])
         self.assertEqual(settings["cell_mappings"]["buckmod"], "root")
         self.assertNotIn("/registry.tar.gz", self.requests)
         self.kill()
         self.buck("run", "//app:app")
-        db = self.buck("cpp", "compdb", "--target", "root//app:app")
+        db = self.buck("bxl", "compdb", "--", "--target", "root//app:app")
         self.assertTrue((self.root / json.loads(db)["path"]).is_file())
         self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
         root = self.root / "MODULE.bzl"
@@ -174,18 +172,22 @@ manifest = module(
         self.run_mod("resolve")
         self.run_mod("check")
         self.buck("run", "//app:app")
-        self.buck("cpp", "explain", "--target", "root//app:app")
+        self.buck("bxl", "explain", "--", "--target", "root//app:app")
         for p, content in originals.items():
             p.write_text(content)
         self.run_mod("resolve")
         self.run_mod("check")
 
         if path := os.getenv("BUCKMOD_TEST_RELEASES"):
+            shutil.copyfile(
+                self.packages / "rules_cpp_toolchain/clangup.bzl",
+                self.root / "buck/clangup.bzl",
+            )
             shutil.copyfile(path, self.root / "releases.json")
             manifest = self.root / "MODULE.bzl"
             manifest.write_text(
                 'load("//:releases.json", releases = "value")\n'
-                'load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")\n'
+                'load("//buck:clangup.bzl", "clangup", "sdk")\n'
                 + manifest.read_text().replace(
                     'toolchain("rules_cpp_toolchain", local("compiler"))',
                     'clangup(rules=local("compiler"), releases=releases, compiler="clang@23.1.8-1", '
@@ -215,7 +217,6 @@ manifest = module(
 
     def consume(self, mtest=None, direct=False):
         packages = self.packages
-        resolver = self.resolver()
         rules = {"rules_cppm": "0.9.3"}
         index = {
             "rules_cppm@0.9.3": self.rules("rules", packages / "rules_cppm"),
@@ -247,7 +248,7 @@ manifest = module(
         self.root = consumer.parent / "standalone"
         self.root.mkdir()
         try:
-            files = self.project(resolver, index, "calc", "gcc", rules, dev_deps)
+            files = self.project(index, "calc", "gcc", rules, dev_deps)
             if mtest:
                 self.buck("test", "//math:unit", "//math:integration", "-m", "debug")
                 self.assertIn(
@@ -272,7 +273,6 @@ manifest = module(
             self.assertTrue(release.startswith("clang@"))
             index.update(records)
         self.project(
-            resolver,
             index,
             "app",
             "clang",
@@ -294,14 +294,14 @@ manifest = module(
         )
         args = ("--", "--target", "root//app:app")
         self.assertNotIn("/checks.tar.gz", self.requests)
-        self.buck("cpp", "compdb", "--help")
+        self.buck("bxl", "compdb", "--", "--help")
         self.assertIn("/checks.tar.gz", self.requests)
-        reports = self.buck("cpp", "check", *args[1:])
+        reports = self.buck("bxl", "check", *args)
         for rel in json.loads(reports).values():
             data = json.loads((self.root / rel).read_text())["data"]
             self.assertEqual(data["status"], "success", data["message"])
         db = self.buck("bxl", "cpp_devtools//ide.bxl:compdb", *args)
-        self.assertEqual(db, self.buck("cpp", "compdb", *args[1:]))
+        self.assertEqual(db, self.buck("bxl", "compdb", *args))
         entries = json.loads((self.root / json.loads(db)["path"]).read_text())
         impl = next(e for e in entries if e["file"].endswith("square.cc"))
         self.assertNotIn("ENABLE_TEST", str(impl))
@@ -323,7 +323,7 @@ manifest = module(
         if direct:
             for mode in ("debug", "release"):
                 result = self.buck(
-                    "cpp", "compdb", "-m", mode, *args[1:], "--source-only", "true"
+                    "bxl", "compdb", "-m", mode, *args, "--source-only", "true"
                 )
                 rows = json.loads((self.root / json.loads(result)["path"]).read_text())
                 row = next(r for r in rows if r["file"].endswith("square.cc"))

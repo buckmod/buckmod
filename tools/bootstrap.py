@@ -1,9 +1,8 @@
-"""Import release records or update the resolver of an existing workspace."""
+"""Import release records into an existing workspace."""
 
 import argparse
 import json
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -41,96 +40,43 @@ def import_records(project, path, index):
     resolve(project, *args)
 
 
-def refresh(project, changes, records=None):
+def bootstrap(project, base=None, snapshot=None):
     project = project.resolve()
-    directory = project / ".buckconfig.d"
-    with tempfile.TemporaryDirectory(dir=project) as tmp:
-        candidate = Path(tmp) / "fragment"
-
-        def replace(path, data):
-            candidate.write_bytes(data)
-            os.replace(candidate, path)
-
-        previous = {
-            path: path.read_bytes() if path.exists() else None
-            for path in (
-                *changes,
-                directory / "modules.lock",
-            )
-        }
-        try:
-            # Buck2 reads the cell table before it starts the resolver.
-            for path, data in changes.items():
-                replace(path, data)
-            if records is None:
-                resolve(project)
-            else:
-                import_records(project, candidate, records)
-        except BaseException:
-            for path, data in previous.items():
-                if data is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    replace(path, data)
-            raise
-
-
-def edit_pin(path, section, key, value):
-    """Preserve comments and unrelated settings in the project-owned pin."""
-    lines = path.read_bytes().decode().splitlines(keepends=True)
-    active = False
-    for i, line in enumerate(lines):
-        if line.lstrip().startswith("["):
-            active = line.strip() == f"[{section}]"
-        if active and (match := re.match(rf"([ \t]*{key}[ \t]*=[ \t]*)[^\r\n]+", line)):
-            lines[i] = match[1] + value + line[match.end() :]
-            return "".join(lines).encode()
-    raise ValueError(f"expected [{section}] {key} in {path}")
-
-
-def bootstrap(project, base=None, snapshot=None, *, resolver_commit=None):
-    cfg = project / ".buckconfig.d"
-    resolver = cfg / "buckmod"
-    if not (project / "MODULE.bzl").is_file() or not resolver.is_file():
-        raise ValueError("expected an existing workspace with a Buckmod resolver pin")
-    if resolver_commit is not None:
-        if base is not None or snapshot is not None:
-            raise ValueError("update the resolver and registry separately")
-        if not re.fullmatch("[0-9a-f]{40}", resolver_commit):
-            raise ValueError("expected a full Git commit")
-        pin = edit_pin(
-            resolver, "external_cell_buckmod", "commit_hash", resolver_commit
-        )
-        refresh(project, {resolver: pin})
-        return None
-
+    if not (project / "MODULE.bzl").is_file():
+        raise ValueError("expected an existing workspace with MODULE.bzl")
     if base is None:
         raise ValueError("supply --registry URL to import exact records")
     digest, records = discover(base, snapshot)
-    refresh(project, {}, records)
+    lock = project / ".buckconfig.d/modules.lock"
+    if lock.is_symlink() or lock.parent.is_symlink():
+        raise ValueError("expected a regular workspace lock")
+    original = lock.read_bytes() if lock.exists() else None
+    with tempfile.TemporaryDirectory(dir=project) as tmp:
+        candidate = Path(tmp) / "records.json"
+        try:
+            import_records(project, candidate, records)
+        except BaseException:
+            if original is None:
+                lock.unlink(missing_ok=True)
+            else:
+                candidate.write_bytes(original)
+                os.replace(candidate, lock)
+            raise
     return digest
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
-    parser.add_argument("--registry", help="import records from a trusted registry URL")
+    parser.add_argument(
+        "--registry", required=True, help="import records from a trusted registry URL"
+    )
     parser.add_argument(
         "--snapshot", help="select a SHA-256 digest instead of latest.json"
     )
-    parser.add_argument(
-        "--resolver-commit", help="update only the resolver to a full Git commit"
-    )
     args = parser.parse_args()
-    if not (args.registry or args.resolver_commit):
-        parser.error("select --registry or --resolver-commit")
     try:
-        digest = bootstrap(
-            args.project,
-            args.registry,
-            args.snapshot,
-            resolver_commit=args.resolver_commit,
-        )
+        digest = bootstrap(args.project, args.registry, args.snapshot)
     except (
         OSError,
         ValueError,

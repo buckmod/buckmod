@@ -1,5 +1,5 @@
 load("@buckmod//:defs.bzl", "module")
-load("@buckmod//extensions:clangup.bzl", "clangup")
+load("//buck:clangup.bzl", "clangup")
 load("//:versions.json", versions = "value")
 
 manifest = module(

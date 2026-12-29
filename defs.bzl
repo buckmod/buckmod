@@ -25,15 +25,6 @@ def toolchain(name, version, *, implementation = None, inputs = {}, releases = N
         name, version = selection(name, version)
     return struct(name = name, version = version, implementation = implementation, inputs = inputs, releases = releases)
 
-def _pin(cell):
-    section = "external_cell_" + cell
-    return [read_root_config("external_cells", cell, "")] + [
-        read_root_config(section, k, "")
-        for k in ["git_origin", "commit_hash", "object_format", "url", "sha256", "strip_prefix"]
-    ]
-
-_RESOLVER = _pin("buckmod")
-
 def _sorted(d: dict):
     return {k: d[k] for k in sorted(d)}
 
@@ -72,7 +63,6 @@ def module(
         fields = fields,
         public = public,
         toolchains = [(t.name, t.version, t.inputs, t.implementation != None, t.releases != None) for t in toolchains],
-        resolver = _RESOLVER,
     )
     digest = sha256(json.encode(inputs))
     requirements = deps | dev_deps | {tc.name: tc.version for tc in toolchains}

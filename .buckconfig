@@ -1,4 +1,5 @@
 [cells]
+buckmod = .buckmod/buckmod
 root = .
 toolchains = toolchains
 prelude = prelude
@@ -13,6 +14,7 @@ fbsource = none
 buck = none
 
 [external_cells]
+buckmod = bundled
 prelude = bundled
 
 [build]
@@ -25,10 +27,5 @@ ignore = .git, tests/fixtures, cli/target
 target_platform_detector_spec = target://...->prelude//platforms:default
 
 [cell_mappings]
+buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
-
-[command_groups]
-mod = root//catalog.bxl:commands
-
-[command_outputs]
-mod.resolve = .buckconfig.d/modules.lock

@@ -144,7 +144,7 @@ def metadata(m, records, releases, used):
     private = {k: v for k, v in used.items() if k not in public}
     return projection + "\n" + _PRIVATE + json.encode(private)
 
-def mounts(m):
+def direct_sources(m):
     """Include original public pins that a private override masks during development."""
     bindings = {}
     for name, pin in sorted(m.sources.items()):
@@ -152,4 +152,4 @@ def mounts(m):
     for name, pin in sorted(m.deps.items()):
         if type(pin) == "dict" and _portable(pin):
             bindings[_key(name, pin)] = (name, pin)
-    return {"_cmd_" + str(i): pair for i, pair in enumerate(bindings.values())}
+    return bindings.values()

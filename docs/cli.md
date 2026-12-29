@@ -4,7 +4,7 @@ Run `cargo install --locked --path cli` from a Buckmod checkout with a
 current stable Rust toolchain, a C compiler and CMake. Run the resulting
 `buckmod` command from the directory containing `MODULE.bzl`, or use
 `-C DIR` to select a project. The CLI edits the root declaration. The
-project's pinned Buckmod resolver selects the graph and generates
+Buck2 client's bundled resolver selects the graph and generates
 `.buckconfig.d/modules.lock`.
 
 ## Review or apply an edit
@@ -123,7 +123,7 @@ source can also import `git`, `archive` or `local` in the existing Buckmod
 Keep keys literal and unique across both groups. Computed values such as
 `versions["log"]` are reported as manual and skipped by bulk updates.
 Computed dictionaries and unpacked arguments require a manual edit.
-For shared version files, toolchains, overrides and resolver pins, follow
+For shared version files, toolchains, overrides and launcher updates, follow
 [workspace updates](workspaces.md#update-a-project).
 
 ## Test the client

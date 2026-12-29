@@ -28,8 +28,7 @@ cd demo
 ./buck2 test //...
 ```
 
-The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2, the
-resolver and the C++ packages. Commit the generated configuration and
+The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2 and the C++ packages. Commit the generated configuration and
 lock with your project. Subsequent checkouts build directly with Buck2.
 Use [a registry](docs/workspaces.md#select-a-registry) to add exact package
 versions alongside Git pins. See [workspace updates](docs/workspaces.md#update-a-project)
@@ -61,7 +60,7 @@ after each accepted edit. Commit the declaration and lock together.
 ## Run the example
 
 Use a [Buck2 build](https://github.com/buckmod/clangup/tree/main/tools/buck2)
-with workspace command groups, HTTP archive cells and strict cell mappings.
+with native module commands, HTTP archive cells and strict cell mappings.
 Check `./buck2 mod --help` for the resolver commands. With a local client
 build, use its path in place of `./buck2` and set `BUCK2` to that absolute
 path for the Python test suite. Use the same build throughout a workspace.
@@ -99,21 +98,20 @@ To recreate the sample lock from scratch, supply the example records once.
 
 ## Add Buckmod to a project
 
-Copy the executable [`buck2`](buck2) launcher and register the
-[workspace commands](#workspace-commands) in the root `.buckconfig`.
-Buck2 needs the resolver cell before the first lock exists. This example
-uses a checkout at `tools/buckmod`. You can also pin the resolver as a Git
-or HTTP cell.
+Use a Buck2 binary built with the Buckmod bundle. Register the cell in the
+root `.buckconfig` so the resolver can load `root//:MODULE.bzl` before a lock
+exists. The launcher selects both the client and the bundled resolver.
 
 ```ini
 [cells]
 root = .
-buckmod = tools/buckmod
+buckmod = .buckmod/buckmod
 prelude = prelude
 toolchains = toolchains
 none = none
 
 [external_cells]
+buckmod = bundled
 prelude = bundled
 
 [cell_mappings]
@@ -159,7 +157,7 @@ tree includes a committed `.buckconfig.d/modules.lock`. Run `./buck2 mod resolve
 in the producing project when public requirements change. Consumers read
 its public dependency graph from the lock. A root `overrides` entry replaces a request across
 the graph. See [source selection](docs/resolution.md#source-dependencies)
-for local paths, conflicts and the client protocol needed to discover new cells.
+for local paths, conflict handling and producer lock requirements.
 
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
@@ -169,8 +167,8 @@ Registry discovery and cache state stay outside Buck2. For a local collection of
 release records, pass `./buck2 mod resolve --records records.json`.
 
 Generate the lock once and after changing dependencies. Buck2 reads
-configuration before running BXL. The client prepares the source cells in
-one batch and replaces the lock only after resolution succeeds.
+configuration before running BXL. Buckmod reads direct source locks as data in a single BXL
+evaluation. The client replaces the lock only after resolution succeeds.
 
 ```sh
 ./buck2 mod resolve
@@ -180,45 +178,24 @@ one batch and replaces the lock only after resolution succeeds.
 
 Commit the declaration, configuration and `.buckconfig.d/modules.lock` together.
 
-## Workspace commands
+## BXL aliases
 
-The root delegates a group name to a cell in its own build mapping. Configure
-the [Buckmod catalog](catalog.bxl) on the bootstrap cell so that even the
-first resolve can run. Only the root grants a command permission to write a
-lock. Ignore `/.buck2-commands/` in Git and keep it readable by Buck2.
+A root can give a BXL entry a short name in `.buckconfig`. The full label
+works too. The selected provider has to be visible in the root mapping.
 
 ```ini
-[command_groups]
-mod = buckmod//catalog.bxl:commands
-cpp = cpp_devtools//commands.bxl:commands
-
-[commands]
-cpp.explain = cxx_rules//explain.bxl:explain
-
-[command_outputs]
-mod.resolve = .buckconfig.d/modules.lock
+[bxl_aliases]
+fmt = cpp_devtools//check.bxl:fmt
 ```
-
-The C++ entries are optional. The project selects `cpp_devtools` in
-`dev_deps` and a C++ toolchain in `toolchains`. After `./buck2 mod resolve`,
-the next invocation sees the available providers. Removing the development
-dependency hides its commands while the toolchain still supplies
-`cpp explain`. A library's registrations apply only in its own workspace.
 
 ```sh
-./buck2 mod --help
-./buck2 mod resolve
-./buck2 mod check
-./buck2 cpp --help
-./buck2 cpp compdb --target root//app:app --source-only true
+./buck2 bxl fmt -- --help
+./buck2 bxl fmt -m release -- --target root//app:app
 ```
 
-Top-level help reads local registrations. Group help loads the selected
-provider's catalog and may fetch its cell. The catalog lists cell-relative
-BXL entries. Buckmod keeps it independent of the root manifest so that help
-works while editing a broken declaration. Direct entries accept typed BXL
-arguments. Use `--` to pass flags that Buck2 would otherwise consume.
-See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buck2).
+Keep Buck2 options before `--` and BXL arguments after it. The root owns
+these aliases. After removing a tool, remove its aliases as well.
+The built-in `mod` subcommands remain available during this change.
 
 ## Inspect and verify
 
@@ -231,12 +208,10 @@ See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buc
 | `./buck2 mod graph` | Show versions and direct edges. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-Use the bundled DotSlash launcher for Workspace Commands v1. The resolver
-reads the root declaration and the public records of direct source pins.
-It can select transitive Git and HTTP cells before downloading their trees.
-Projects with all records locked and no direct source pins can also call
-`./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
-The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
+The resolver evaluates the declaration once. For Git and archive pins it
+reads the public package record from the producer lock through Buck2's
+external cell cache. Transitive records travel with that lock. Local source
+trees use tracked workspace reads. Only `mod resolve` installs a new lock.
 
 Run `./buck2 mod check` in CI before building, with the same configuration overrides
 as the build. It recomputes the graph and compares the entire file with
@@ -259,7 +234,7 @@ publication and the responsibilities of each cell.
 
 [Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
-place `buck2-cpp-starter` (v0.3.0), `rules_cppm`, `rules_cpp_toolchain` and
+place `buck2-cpp-starter`, `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.

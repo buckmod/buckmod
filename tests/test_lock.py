@@ -13,7 +13,7 @@ class LockTest(Workspace):
             'load("@buckmod//:defs.bzl", "module")\n' + declaration
         )
         (self.root / "BUCK").touch()
-        (self.root / ".buckconfig").write_text(self.config(self.resolver(), index))
+        (self.root / ".buckconfig").write_text(self.config(index))
 
     def check(self, *args, error=None):
         result = self.buck("bxl", "buckmod//mod.bxl:check", *args, error=error)

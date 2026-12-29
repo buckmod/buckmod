@@ -42,7 +42,7 @@ class Sources(Workspace):
         self.lock = self.root / ".buckconfig.d/modules.lock"
         self.manifest = self.root / "MODULE.bzl"
         (self.root / "BUCK").touch()
-        config = self.config(self.resolver(), registry or {})
+        config = self.config(registry or {})
         (self.root / ".buckconfig").write_text(config)
 
     def declare(self, deps, overrides, **fields):
@@ -109,24 +109,20 @@ class Sources(Workspace):
         local(lib, "lib")
         self.declare({"lib": "1"}, {"lib": 'local("libs/local")'})
         (lib / ".buckconfig").write_text(
-            "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
-            "dev.private = private_cli//never.bxl:bad\n"
+            "[bxl_aliases]\nprivate = private_cli//never.bxl:bad\n"
         )
-        self.assertNotIn("dev ", self.buck("--help"))
         self.assertEqual(self.requests, [])
         self.assertIn("resolve", self.buck("mod", "--help"))
         self.run_mod("resolve")
-        self.assertEqual(self.requests, ["/buckmod.tar.gz"])
+        self.assertEqual(self.requests, [])
         self.assertNotIn("private_cli", self.lock.read_text())
-        self.buck("dev", "private", error="unrecognized subcommand")
+        self.buck("bxl", "private", error="Unknown BXL alias")
         before = self.lock.stat().st_ino
-        files = list((self.root / ".buck2-commands").iterdir())
         self.run_mod("resolve")
         self.assertEqual(self.lock.stat().st_ino, before)
-        self.assertEqual(list((self.root / ".buck2-commands").iterdir()), files)
+        self.assertFalse((self.root / ".buck2-commands").exists())
         details = self.run_mod("explain", "lib")
         self.assertIn("lib@local", details)
-        self.assertEqual(details, self.run_mod("explain", "--name", "lib"))
         self.assertIn("lib = libs/local", self.lock.read_text())
         self.run_mod("check")
         override = self.root / ".buckconfig.local"
@@ -214,7 +210,6 @@ class Sources(Workspace):
         self.assertIn("left = git", lock)
         self.assertIn("left = api=common", lock)
         self.assertNotIn("private", lock)
-        self.assertNotIn("_cmd_", lock)
         self.assertNotIn(".buckmod-", lock)
         self.assertEqual(self.requests.count("/right.tar.gz"), 1)
         self.run_mod("check")

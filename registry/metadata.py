@@ -27,7 +27,7 @@ def alias(value):
     if (
         not isinstance(value, str)
         or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value)
-        or value.startswith(("_cmd_", "_bmr_"))
+        or value.startswith("_bmr_")
         or value in RESERVED
     ):
         raise ValueError(f"Invalid or reserved alias {value}")

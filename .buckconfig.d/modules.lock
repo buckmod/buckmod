@@ -6,7 +6,7 @@
 strict_cell_mappings = true
 
 [buckmod]
-inputs = 55142c54087c594d2e063b0fec3aa4b4c65237da853aade4323e1bc3eab86af3
+inputs = 5be5644f62a42e6fe22bedab4713fb5af90f9471026d2b0fa5c68e7bcf77d2a7
 toolchains = -
 modules = common,left,right
 
@@ -21,7 +21,7 @@ left = examples/left
 right = examples/right
 
 [cell_mappings]
-root = left,prelude,right,toolchains
+root = buckmod,left,prelude,right,toolchains
 common =
 left = common
 right = common

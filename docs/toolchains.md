@@ -52,8 +52,11 @@ file at the project root.
 python3 tools/buckmod/tools/clangup_index.py clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 > releases.json
 ```
 
+Copy `clangup.bzl` from the rules_cpp_toolchain source tree to
+`buck/clangup.bzl` in the root project. Keep this file in Git because the
+resolver loads the manifest before creating the toolchain cell.
 Load `load("//:releases.json", releases = "value")` and
-`load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")` at the top
+`load("//buck:clangup.bzl", "clangup", "sdk")` at the top
 of the manifest. Replace the compiler registration with the following
 expression. Explicit records supply the entire catalog for that registration.
 Commit them alongside the lock. Buck2 fetches the selected artifacts on demand.
@@ -116,7 +119,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.3.0) for a complete workspace.
+detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/main) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds
@@ -159,7 +162,7 @@ libraries reproducible.
 
 ```python
 load("@buckmod//:defs.bzl", "module")
-load("@buckmod//extensions:clangup.bzl", "clangup")
+load("//buck:clangup.bzl", "clangup")
 
 manifest = module(
     "app",
@@ -175,13 +178,13 @@ manifest = module(
 ## Lock a Linux Clang SDK
 
 For reproducible SDK inputs, replace the registration with the
-[clangup toolchain helper](../extensions/clangup.bzl). The compiler runs on the
+[clangup toolchain helper](https://github.com/buckmod/rules_cpp_toolchain/blob/main/clangup.bzl). The compiler runs on the
 host. Each profile selects a target triple, a sysroot release and a
 linkage. The first profile is the default.
 
 ```python
 load("@buckmod//:defs.bzl", "module")
-load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
+load("//buck:clangup.bzl", "clangup", "sdk")
 
 host = "x86_64-unknown-linux-gnu"
 manifest = module(
@@ -213,7 +216,7 @@ resolution. A source build needs a sysroot supported by the build script.
 
 ```sh
 ./buck2 mod check
-./buck2 bxl buckmod//mod.bxl:explain -- --name rules_cpp_toolchain
+./buck2 mod explain rules_cpp_toolchain
 ./buck2 build //app:app
 ./buck2 build //app:app -m arm
 ./buck2 build //app:app -m custom

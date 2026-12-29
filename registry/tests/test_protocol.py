@@ -88,7 +88,6 @@ class Protocol(Workspace):
         self.project = self.work / "consumer"
         self.addCleanup(self.buck, "kill")
         self.copy_project(self.project, catalog=False)
-        self.pin_resolver(self.project)
         cfg = self.project / ".buckconfig.d"
         self.assertFalse((self.project / "versions.json").exists())
         manifest = self.project / "MODULE.bzl"
@@ -130,7 +129,6 @@ class Protocol(Workspace):
         publish(data, self.sources, self.dist, self.origin)
         self.project = self.work / "consumer"
         self.copy_project(self.project, catalog=False)
-        self.pin_resolver(self.project)
         self.addCleanup(self.buck, "kill")
         module = self.project / "MODULE.bzl"
         deps = 'deps = {"a":"one/fmt@1", "b":"two/fmt@1", '

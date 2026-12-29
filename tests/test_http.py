@@ -15,12 +15,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUCK = Path(os.environ.get("BUCK2", ROOT / "buck2")).resolve()
-COMMANDS = """[command_groups]
-mod = buckmod//catalog.bxl:commands
-
-[command_outputs]
-mod.resolve = .buckconfig.d/modules.lock
-"""
 
 
 class Workspace(unittest.TestCase):
@@ -85,24 +79,12 @@ class Workspace(unittest.TestCase):
     def run_mod(self, *args, error=None):
         return self.buck("mod", *args, error=error)
 
-    def resolver(self):
-        files = []
-        for name in json.loads((ROOT / "bootstrap.json").read_text()):
-            path = ROOT / name
-            if path.is_dir():
-                files.extend(sorted(p for p in path.rglob("*") if p.is_file()))
-            else:
-                files.append(path)
-        return self.archive(
-            "buckmod", {str(p.relative_to(ROOT)): p.read_text() for p in files}
-        )
-
     def resolve(self):
         self.run_mod("resolve", "--records", "records.json")
         self.buck("bxl", "buckmod//mod.bxl:check")
         return (self.root / ".buckconfig.d/modules.lock").read_text()
 
-    def config(self, resolver, index):
+    def config(self, index):
         (self.root / "records.json").write_text(json.dumps(index))
         config = """[cells]
 root = .
@@ -112,7 +94,7 @@ toolchains = toolchains
 none = none
 [external_cells]
 prelude = bundled
-buckmod = archive
+buckmod = bundled
 [cell_mappings]
 buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
@@ -121,14 +103,11 @@ execution_platforms = prelude//platforms:default
 [parser]
 target_platform_detector_spec = target://...->prelude//platforms:default
 """
-        config += "[external_cell_buckmod]\n"
-        config += "".join(f"{key} = {value}\n" for key, value in resolver.items())
-        return COMMANDS + config
+        return config
 
 
 class RegistryTest(Workspace):
     def test_workspace_as_library(self):
-        resolver = self.resolver()
         own = self.archive("own", {"config.bzl": 'compiler = "own"\n'})
         other = self.archive("other", {"config.bzl": 'compiler = "consumer"\n'})
         tools = self.archive("tools", {"BUCK": 'filegroup(name="tool", srcs=[])'})
@@ -163,9 +142,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.root = consumer.parent / "lib"
         self.root.mkdir()
         try:
-            files[".buckconfig"] = (
-                self.config(resolver, base) + "[expected]\ncompiler = own\n"
-            )
+            files[".buckconfig"] = self.config(base) + "[expected]\ncompiler = own\n"
             for name, text in files.items():
                 dest = self.root / name
                 dest.parent.mkdir(exist_ok=True)
@@ -180,7 +157,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         index = base | {
             "lib@1": dict(library, platform=["toolchains"], dev_deps={"devtools": "1"})
         }
-        config = self.config(resolver, index) + "[expected]\ncompiler = consumer\n"
+        config = self.config(index) + "[expected]\ncompiler = consumer\n"
         (self.root / ".buckconfig").write_text(config)
         (self.root / "toolchains").mkdir()
         for name in ["toolchains/config.bzl", "PACKAGE"]:
@@ -205,7 +182,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.buck("build", "//:app")
         self.assertCountEqual(
             self.requests,
-            ["/buckmod.tar.gz", "/other.tar.gz", "/lib.tar.gz"],
+            ["/other.tar.gz", "/lib.tar.gz"],
         )
         for name in ["registry", "buckmod", "cxx_rules", "devtools"]:
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
@@ -233,7 +210,6 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         )
 
     def test_archive_consumer(self):
-        resolver = self.resolver()
         library = self.archive(
             "library",
             {
@@ -266,7 +242,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             "adapter@1": adapter,
             "other@1": other,
         }
-        config = self.config(resolver, index)
+        config = self.config(index)
         (self.root / ".buckconfig").write_text(config)
         (self.root / "MODULE.bzl").write_text("""load("@buckmod//:defs.bzl", "module")
 
@@ -283,12 +259,11 @@ manifest = module(
         path = self.root / ".buckconfig.d/modules.lock"
         lock = self.resolve()
         self.assertEqual(lock, self.buck("bxl", "buckmod//mod.bxl:resolve"))
-        self.assertCountEqual(self.requests, ["/buckmod.tar.gz"])
+        self.assertCountEqual(self.requests, [])
         self.buck("build", "//:app")
         self.assertCountEqual(
             self.requests,
             [
-                "/buckmod.tar.gz",
                 "/library.tar.gz",
                 "/adapter.tar.gz",
             ],

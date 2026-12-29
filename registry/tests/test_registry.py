@@ -35,7 +35,6 @@ class Workspace(unittest.TestCase):
         self.sources = Path(os.environ.get("BUCKMOD_SOURCES", ROOT.parent)).resolve()
         self.origin = "http://127.0.0.1:8137"
 
-        self.repo = self.work / "resolver"
         self.starter = self.sources / "buck2-cpp-starter"
 
     def copy_project(self, project, *, catalog=True):
@@ -58,6 +57,8 @@ class Workspace(unittest.TestCase):
             else:
                 project.mkdir(exist_ok=True)
                 shutil.copy2(path, project / name)
+        if os.getenv("BUCK2"):
+            (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
         if catalog:
             shutil.copyfile(EXAMPLES / "MODULE.bzl", project / "MODULE.bzl")
             (project / "versions.json").write_text(json.dumps(VERSIONS))
@@ -72,51 +73,7 @@ class Workspace(unittest.TestCase):
                 manifest.replace('"buck2-cpp-starter",', '"demo",')
             )
 
-    def init_resolver(self):
-        """Exercise the current resolver files through a real Git cell."""
-        self.repo.mkdir()
-
-        def git(*args):
-            return subprocess.check_output(
-                [
-                    "git",
-                    "-c",
-                    "user.name=Fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    *args,
-                ],
-                cwd=self.repo,
-                text=True,
-            ).strip()
-
-        git("init", "-q")
-        for name in json.loads((ROOT / "bootstrap.json").read_text()):
-            path = ROOT / name
-            (shutil.copytree if path.is_dir() else shutil.copyfile)(
-                path, self.repo / name
-            )
-        git("add", ".")
-        git("commit", "--no-gpg-sign", "-qm", "Initial resolver")
-        return git
-
-    def pin_resolver(self, project):
-        if not self.repo.exists():
-            self.init_resolver()
-        cfg = project / ".buckconfig.d"
-        cfg.mkdir(exist_ok=True)
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True
-        ).strip()
-        (cfg / "buckmod").write_text(
-            "[external_cells]\nbuckmod = git\n\n"
-            "[cell_mappings]\nbuckmod = root\n\n"
-            "[external_cell_buckmod]\n"
-            f"git_origin = {self.repo.as_uri()}\ncommit_hash = {revision}\n"
-        )
-
     def install(self, cfg, release):
-        self.pin_resolver(cfg.parent)
         bootstrap(cfg.parent, self.origin, release["sha256"])
         self.assertFalse((cfg / "registry").exists())
 
@@ -430,25 +387,30 @@ class Registry(Workspace):
                 os.getenv("BUCKMOD_TEST_GCC"),
                 "GCC needs the host toolchain registration",
             )
+            shutil.copyfile(
+                self.sources / "rules_cpp_toolchain/clangup.bzl",
+                self.project / "buck/clangup.bzl",
+            )
             shutil.copyfile(EXAMPLES / "clangup.bzl", self.project / "MODULE.bzl")
         configs = self.project / ".buckconfig.d"
         configs.mkdir()
-        self.pin_resolver(self.project)
         self.addCleanup(self.buck, "kill")
         self.assertIn("resolve", self.buck("mod", "--help"))
         self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
         self.assertEqual(requests, [])
         self.install(configs, pins)
-        self.assertRegex(self.buck("--help"), r"(?m)^  cpp\s")
+        self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
         lock = (configs / "modules.lock").read_text()
         self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
         self.assertCountEqual(requests, ["/" + snapshot_key(pins["sha256"])])
         requests.clear()
-        self.assertIn("compdb", self.buck("cpp", "--help"))
-        self.assertEqual(
-            requests, [urlsplit(index[STARTER["cpp_devtools"]]["url"]).path]
-        )
+        self.buck("bxl", "compdb", "--", "--help")
+        # BXL loads the selected function and its provider definitions to render help.
+        self.assertCountEqual(requests, [
+            urlsplit(index[STARTER[name]]["url"]).path
+            for name in ("cpp_devtools", "rules_cppm")
+        ])
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path
@@ -485,12 +447,14 @@ class Registry(Workspace):
         self.assertCountEqual(requests, rules)
         requests.clear()
         release = json.loads(
-            self.buck("cpp", "explain", "-m", "release", "--target", "root//app:app")
+            self.buck(
+                "bxl", "explain", "-m", "release", "--", "--target", "root//app:app"
+            )
         )
         self.assertEqual(release["settings"]["compilation_mode"], "opt")
         self.assertEqual(release["runtime"]["compiler"], "clang")
         self.assertEqual(requests, [])
-        self.buck("cpp", "syntax", "--help")
+        self.buck("bxl", "syntax", "--", "--help")
         self.assertEqual(
             requests, [urlsplit(index[STARTER["cpp_devtools"]]["url"]).path]
         )
@@ -499,11 +463,11 @@ class Registry(Workspace):
         # All remaining queries use the cached rule cells.
         def cpp(name, *args):
             return json.loads(
-                self.buck("cpp", name, "--target", "root//app:app", *args)
+                self.buck("bxl", name, "--", "--target", "root//app:app", *args)
             )
 
         self.assertEqual(cpp("syntax", "--deps", "true"), [])
-        self.buck("cpp", "ci", "--target", "root//app:app", "--deps", "true")
+        self.buck("bxl", "ci", "--", "--target", "root//app:app", "--deps", "true")
         for kind in ("fmt", "lint"):
             self.assertEqual(len(cpp(kind)), 1)
         result = cpp("check", "--deps", "true")
@@ -539,7 +503,7 @@ class Registry(Workspace):
             "import math;\nint main(){return square(-7)!=49;}\n"
         )
         with self.assertRaisesRegex(AssertionError, "needs formatting"):
-            self.buck("cpp", "ci", "--target", "root//app:app")
+            self.buck("bxl", "ci", "--", "--target", "root//app:app")
         reports = cpp("fmt")
         self.assertEqual(len(reports), 1)
         report = load(self.project / next(iter(reports.values())))["data"]

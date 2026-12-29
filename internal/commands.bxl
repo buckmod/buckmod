@@ -8,7 +8,7 @@ load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
 
 _SELF_ALIAS = read_root_config("cell_aliases", manifest.name) == "root"
 _LOCK = "root//.buckconfig.d/modules.lock"
-_REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with buck2 mod resolve."
 
 def _check(ctx, config, state, existing):
     error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root()) or file_mismatch(render(config) + "\n", existing)
@@ -51,7 +51,7 @@ def _explain(ctx, graph, name):
     for owner, version in node.requests:
         ctx.output.print("{} requires {}@{}".format(owner, name, pin_label(version)))
 
-def run(ctx, command, state, records, name = "", native = False, extra = {}):
+def run(ctx, command, state, records, name = "", extra = {}):
     existing = ctx.fs.read_text(_LOCK) if ctx.fs.exists(_LOCK) else ""
     if command == "check" and not existing:
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
@@ -79,8 +79,6 @@ def run(ctx, command, state, records, name = "", native = False, extra = {}):
         if command == "check":
             _check(ctx, config, state, existing)
         else:
-            if native:
-                ctx.output.print("BUCK2_LOCK_V1")
             ctx.output.print(render(config))
     elif command == "graph":
         _graph(ctx, graph)

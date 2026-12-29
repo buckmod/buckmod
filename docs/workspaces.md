@@ -25,9 +25,9 @@ The destination directory supplies the module name. Pass
 two setup commands yourself. On Linux, append
 `-c rules_cppm.compiler=gcc` to run or test with GCC.
 
-The starter pins the resolver commit in `.buckconfig.d/buckmod` and the
-three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
-launcher, manifest, resolver pin and
+The launcher pins Buck2 and its bundled resolver. The starter declares
+the three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
+launcher, configuration, manifest and
 `.buckconfig.d/modules.lock`. New checkouts build directly. For template
 updates between tags, run `uvx copier update --trust` in a clean Git
 worktree after reviewing the target revision. Check the diff and rerun
@@ -37,16 +37,13 @@ Libraries can select `toolchains//:asan` to follow the root project's
 address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
 
-## Manage workspace commands
+## Select developer tools
 
 The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig)
-delegates `mod` to the bootstrap resolver and `cpp` to the development
-dependency. The toolchain supplies a separate `cpp explain` command.
-Run `./buck2 mod resolve` after changing providers and commit the updated
-manifest and lock. Run `./buck2 mod check` to verify the graph and
-`./buck2 cpp --help` to inspect the commands still available. A provider
-upgrade can add commands inside its group. Only the root can grant a
-specific command permission to write a lock.
+defines short BXL names in `[bxl_aliases]`. Use `./buck2 bxl compdb -- --help`
+to inspect the selected provider. Remove aliases for a deleted tool when
+editing the manifest. The toolchain supplies `explain` independently.
+The native `mod` commands are available even before any provider is selected.
 
 ## Share a library through Git
 
@@ -92,20 +89,17 @@ python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 ```
 
 The client verifies the downloaded index once. It uses `mod requests` to
-look up just the records the graph requires. Update the resolver pin first
-if the workspace lacks this command. Commit the updated declaration and lock. Buck2 needs only the
+look up just the records the graph requires. Commit the updated declaration and lock. Buck2 needs only the
 resolver and the locked records to replay this choice. Fetching a package
 archive for the first build still requires access to its source URL.
 
 To switch a fresh starter to the official C++ packages, run these commands
 from a reviewed Buckmod checkout.
-The first command updates the resolver while the project still uses Git
-dependencies. The [example manifest](../examples/registry/MODULE.bzl) and
+The [example manifest](../examples/registry/MODULE.bzl) and
 [version list](../examples/registry/versions.json) then select the published
 modules, toolchain and developer tools.
 
 ```sh
-python3 -m tools.bootstrap ../demo --resolver-commit "$(git rev-parse HEAD)"
 cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
 python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
 (cd ../demo && ./buck2 mod graph && ./buck2 run //app:app)
@@ -113,7 +107,7 @@ python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
 
 The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
-Commit the resolver pin, the updated manifest, any version list
+Commit the updated manifest, any version list
 and the lock.
 
 ## Update a project
@@ -126,28 +120,24 @@ when you accept a change.
 
 After editing `MODULE.bzl` by hand, run `./buck2 mod resolve` and `./buck2 mod check`.
 When an exact release is missing, import it from the trusted endpoint.
-Supply the URL for each import. Updating the resolver is a separate operation.
+Supply the URL for each import. Upgrade the launcher to change the resolver.
 
 ```sh
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
-python3 -m tools.bootstrap ../demo --resolver-commit "$COMMIT"
 ```
 
 For an audited import, the HTTP client also accepts `--snapshot SHA256`
 alongside the URL. The digest identifies the download only. The client
-restores the previous lock and any edited pin if verification fails.
+restores the previous lock if verification fails.
 Keep builds idle during an update and review the resulting diff.
 
 ## Build a locked project
 
 Install DotSlash, Python and a local Clang toolchain with libc++, LLD,
 clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
-build supporting workspace command groups, strict mappings and HTTP archive cells.
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig) binds `mod` to the
-bootstrap resolver so it can create the first lock. The lock then makes
-the selected toolchain available to `cpp explain` and loads the root's
-`cpp_devtools` development dependency for editor and check commands.
-Run `./buck2 mod --help` or `./buck2 cpp --help` to list the commands.
+build with bundled Buckmod, strict mappings and HTTP archive cells.
+Run `./buck2 mod --help` to inspect the native commands. The lock supplies
+the cells used by the project's BXL aliases.
 
 ```sh
 cd ../demo
@@ -158,12 +148,15 @@ cd ../demo
 ./buck2 run //app:app -m release
 ```
 
-Commit the resolver pin and lock. A fresh checkout can build directly
+Commit the lock. A fresh checkout can build directly
 from the lock. Run `./buck2 mod check` in CI to catch stale settings.
 Buckmod reads the lock as a tracked file before loading build targets.
-After changing the manifest or bootstrap pins, regenerate the lock
+After changing the manifest or launcher, regenerate the lock
 with the commands above. Use a shared base URL for other machines.
 
+For the SDK examples below, copy `clangup.bzl` from a reviewed
+`rules_cpp_toolchain` checkout to `../demo/buck/clangup.bzl` and commit it.
+The root loads this adapter before package cells are available.
 On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
 over `../demo/MODULE.bzl`, keep the example `versions.json` and repeat the import to use a pinned Clang
 from R2. The example still uses host libraries. With the original
@@ -222,7 +215,7 @@ Use `-m custom` to request a source build explicitly. On the default GNU
 profile `-m msan` selects an instrumented runtime built from the locked
 sources and the prebuilt compiler runtime. Source builds require CMake
 and Ninja. See the chosen profile with
-`./buck2 cpp explain -m arm --target root//app:app`.
+`./buck2 bxl explain -m arm -- --target root//app:app`.
 
 ## Run developer tools
 
@@ -230,21 +223,21 @@ Use explicit `root//` labels to identify the consumer's targets from
 another cell. The following commands run in the consumer directory.
 
 ```sh
-./buck2 cpp explain -m release --target root//app:app
-./buck2 cpp impact --target root//app:app
-./buck2 cpp compdb --target root//app:app
-./buck2 cpp prepare --target root//app:app --file main.cc
-./buck2 cpp syntax --target root//app:app --deps true
-./buck2 cpp check --target root//app:app --deps true
-./buck2 cpp fmt --target root//app:app
-./buck2 cpp lint --target root//app:app
-./buck2 cpp ci --target root//app:app --deps true
+./buck2 bxl explain -m release -- --target root//app:app
+./buck2 bxl impact -- --target root//app:app
+./buck2 bxl compdb -- --target root//app:app
+./buck2 bxl prepare -- --target root//app:app --file main.cc
+./buck2 bxl syntax -- --target root//app:app --deps true
+./buck2 bxl check -- --target root//app:app --deps true
+./buck2 bxl fmt -- --target root//app:app
+./buck2 bxl lint -- --target root//app:app
+./buck2 bxl ci -- --target root//app:app --deps true
 ```
 
 The IDE queries return JSON with a `path` to a materialized result.
 The syntax check returns a list of failed targets. An empty list means
 success. The combined Clang check returns one report path per target.
 Inspect each report's `data.status` and `data.message` to distinguish
-findings from a failed Buck2 command. Use `cpp fmt` or `cpp lint` for
-an individual report. Use `cpp ci` in automation to return a nonzero exit
+findings from a failed Buck2 command. Use `bxl fmt` or `bxl lint` for
+an individual report. Use `bxl ci` in automation to return a nonzero exit
 status for syntax errors, formatting differences or lint findings.

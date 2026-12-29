@@ -16,6 +16,10 @@ class SDK(test_registry.Workspace):
         self.project = self.work / "demo"
         self.copy_project(self.project)
         shutil.copyfile(
+            self.sources / "rules_cpp_toolchain/clangup.bzl",
+            self.project / "buck/clangup.bzl",
+        )
+        shutil.copyfile(
             test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "MODULE.bzl"
         )
         self.addCleanup(self.buck, "kill")

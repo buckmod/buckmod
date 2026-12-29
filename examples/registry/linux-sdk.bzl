@@ -1,5 +1,5 @@
 load("@buckmod//:defs.bzl", "module")
-load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
+load("//buck:clangup.bzl", "clangup", "sdk")
 load("//:versions.json", versions = "value")
 
 _X86 = "x86_64-unknown-linux-gnu"

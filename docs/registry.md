@@ -1,6 +1,6 @@
 # Registry transport and publication
 
-A project pins its resolver. The import client selects the registry. The resolver
+The Buck2 binary includes the resolver. The import client selects the registry. The resolver
 is executable Starlark selected by the project. A registry serves
 package metadata over HTTP. A private registry can publish its own
 catalog and refer to upstream archives. The
@@ -222,7 +222,7 @@ BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py -v
 ```
 
-Check out `buck2-cpp-starter` at v0.3.0 alongside the three rule repositories.
+Check out `buck2-cpp-starter` alongside the three rule repositories.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The snapshot tests start a temporary

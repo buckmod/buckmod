@@ -69,13 +69,12 @@ manifest = module(
 * `rename` maps a direct dependency to its local alias.
   The example declares `codec` and refers to its targets as `wire//...`.
 * `bootstrap` selects the infrastructure visible in the root. It defaults to
-  `["buckmod", "prelude", "toolchains"]`. The resolver example uses
-  `["prelude", "toolchains"]` because the root hosts Buckmod itself.
+  `["buckmod", "prelude", "toolchains"]`.
 
 A Git library's public lock record determines its direct dependencies and
 `platform` imports. In a C++ starter, [declare both platform cells](toolchains.md#share-a-library-through-git)
 so that its `PACKAGE` can load the consuming toolchain. The consuming
-root owns the launcher, command registrations and selected compiler.
+root owns the launcher, BXL aliases and selected compiler.
 
 A registry maps `owner/package@version` to an object with optional `deps`,
 `dev_deps` and `rename` in the same forms. Rule packages
@@ -254,10 +253,8 @@ the same settings as `:resolve`. It checks the following views of that selection
 | Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cell `buckmod` can use this layout. Keep independent project cells outside it. |
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
 
-[Command groups](../README.md#workspace-commands) follow the root cell mapping.
-Only the consuming workspace registers groups. Buckmod reads a dependency's
-public record as data. The producer can load local helpers and register
-commands that the consuming workspace does not have.
+[BXL aliases](../README.md#bxl-aliases) use the consuming root's configuration.
+A producer's private tools and aliases stay in its own workspace.
 
 Buck2 tracks the lock with `ctx.fs.read_text`. This works before loading
 the root package or configuring an execution platform. A source dependency
@@ -265,7 +262,7 @@ can change a local helper without changing its public requirements. Regenerate
 the producer lock first so a consumer sees any resulting dependency changes.
 
 The `inputs` field summarizes root declarations,
-toolchain registrations and arguments, the resolver pin, exact release metadata and source
+toolchain registrations and arguments, exact release metadata and source
 overrides. It includes the public records read from source trees, even
 when a root override masks a changed version request. Editing ordinary
 files in a local tree leaves the lock valid. Buck2 tracks those files
@@ -287,14 +284,14 @@ in the project configuration let the resolver start with no lock.
 Buck2 fixes the cell map before BXL executes, and Starlark resolves
 `load()` before calling a macro. Keep root toolchain helpers in the
 bootstrap environment. Use an explicit lock update when adding a cell.
-Workspace Commands v1 lets a command prepare one temporary cell table.
-Buckmod evaluates the root declaration and asks the client to mount its
-source pins, including overrides. Buck2 fetches each cell through the
-ordinary external cell mechanism. The same BXL entry then reads the
-producer locks with `ctx.fs.read_text`. It checks the root digest again
-and returns the result. A graph with no source pins completes in one call.
+The native `mod` subcommands invoke the bundled resolver. It reads local
+locks as tracked files. For each direct Git or HTTP pin, including an override,
+`ctx.fs.source_lock` obtains only the lock contents through the external cell
+implementation. The fetch can materialize the full tree, but the resolver
+does not register a new cell or evaluate the producer's manifest. The source
+identity includes the immutable revision or digest and archive prefix.
+The next Buck2 invocation uses the mappings installed by `mod resolve`.
 
-The workspace pins the resolver that renders its native configuration.
 Other projects read the second line of the lock, a `# buckmod.package`
 JSON record with the schema `buckmod.package/v1`. Its `public` field preserves the original
 requirements, `sources` carries portable transitive pins and their public
@@ -311,17 +308,9 @@ from the second line. Consumers read only the public projection of a
 producer lock. Root-only records are still readable by anyone with the
 source tree, so keep credentials out of both sections.
 
-With [workspace commands](../README.md#workspace-commands), the client
-runs these requests over one connection under a single build ID. It
-selects the command from the root configuration before loading provider
-code. For example, a library may register its own `mod.resolve` and a
-command from a private development tool. When an application consumes
-that library, only the application's registrations apply. Resolving the
-library's public dependencies never requires that private tool.
-
-The client caches completion hints under `.buck2-commands/`.
-Ignore it in Git. Only `mod.resolve` writes the registered lock. It checks
-for concurrent edits and preserves the file when its contents match.
+The client checks for concurrent changes before replacing the lock atomically.
+An identical result preserves the file. Invoking BXL directly prints the
+result and grants no installation permission.
 
 The root controls all generated mappings. Under strict mode a missing or
 empty row grants self access only. A dependency's own `[cell_aliases]`

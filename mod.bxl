@@ -1,17 +1,47 @@
-"""Direct BXL entry points for workspaces with no direct source bindings."""
+"""Resolve direct sources from their public locks in one BXL invocation."""
 
-load("//internal:closure.bzl", "inputs")
+load("@root//:MODULE.bzl", "manifest")
+load("//internal:closure.bzl", "consume", "inputs", "direct_sources")
 load("//internal:commands.bxl", "run")
 load("//internal:lock.bzl", "active_config")
+load("//internal:validate.bzl", "check_root")
 
 _ACTIVE = active_config()
 
 def _command(command):
     def impl(ctx):
-        run(ctx, command, {"config": _ACTIVE, "cells": ctx.audit().cell()}, inputs(), ctx.cli_args.name if command == "explain" else "")
+        extra = {}
+        if command in ["requests", "resolve"] and ctx.cli_args.records:
+            path = ctx.cli_args.records
+            if any([part in ["", ".", ".."] for part in path.split("/")]):
+                fail("Expected project-relative path")
+            extra = json.decode(ctx.fs.read_text("root//" + path))
+        problem = check_root(manifest)
+        if problem:
+            fail(problem)
+        cells = ctx.audit().cell()
+        records = inputs()
+        for name, pin in direct_sources(manifest):
+            if "path" in pin:
+                location = ctx.root().rstrip("/") + "/" + pin["path"]
+                if location in [p for c, p in cells.items() if c not in _ACTIVE["cells"]]:
+                    fail("Reserved source path " + pin["path"])
+                text = ctx.fs.read_text("root//" + pin["path"] + "/.buckconfig.d/modules.lock")
+            elif "git" in pin:
+                text = ctx.fs.source_lock("git", pin["git"], pin["commit"], "")
+            else:
+                text = ctx.fs.source_lock("archive", pin["url"], pin["sha256"], pin.get("strip_prefix", ""))
+            consume(records, name, pin, text)
+        run(ctx, command, {"config": _ACTIVE, "cells": cells}, records, ctx.cli_args.name if command == "explain" else "", extra = extra)
 
-    return bxl_main(impl = impl, cli_args = {"name": cli_args.string()} if command == "explain" else {})
+    args = {}
+    if command in ["requests", "resolve"]:
+        args = {"records": cli_args.string(default = "")}
+    elif command == "explain":
+        args = {"name": cli_args.string()}
+    return bxl_main(impl = impl, cli_args = args)
 
+requests = _command("requests")
 resolve = _command("resolve")
 check = _command("check")
 graph = _command("graph")

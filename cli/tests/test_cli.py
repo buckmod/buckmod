@@ -26,7 +26,7 @@ class CliTest(Workspace):
         self.lock = self.root / LOCK
         self.manifest.write_text(module("app"))
         (self.root / "BUCK").touch()
-        (self.root / ".buckconfig").write_text(self.config(self.resolver(), {}))
+        (self.root / ".buckconfig").write_text(self.config({}))
         self.env = {
             **os.environ,
             "BUCKMOD_CACHE": str(self.site.parent / "cache"),
