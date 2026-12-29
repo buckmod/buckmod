@@ -6,8 +6,8 @@ dependencies and verifies workspace configuration.
 
 ## Create a Git workspace
 
-Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/)
-and a local C++ toolchain. The default uses Clang with libc++, LLD and
+Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/),
+Python 3.11+ and a local C++ toolchain. The default uses Clang with libc++, LLD and
 clang-scan-deps. Run Copier from the parent of a new project directory.
 Review the selected template before granting `--trust`. It runs
 `./buck2 mod resolve` and `./buck2 mod check`.
@@ -24,6 +24,11 @@ The destination directory supplies the module name. Pass
 `--skip-tasks` instead of `--trust`, inspect the files and run the
 two setup commands yourself. On Linux, append
 `-c rules_cppm.compiler=gcc` to run or test with GCC.
+
+For a reproducible starting point, pass `--vcs-ref v0.5.1` before the
+template URL. This tag pins `2026-12-15-clangup.3` for Linux x86-64,
+Linux ARM64 and macOS ARM64. Check `.copier-answers.yml` for the template
+revision and `./buck2 --version` for the running client.
 
 The launcher pins Buck2 and its bundled resolver. The starter declares
 the three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
@@ -69,28 +74,18 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 ## Select a registry
 
-For a literal dependency, the [Rust client](cli.md) can select a release
-and import its records in one operation.
+Install the [Rust client](cli.md) with `cargo install --locked --path cli`
+from a Buckmod checkout. The remaining examples assume the project is
+in `../demo` next to that checkout. The default catalog is
+`https://registry.buckmod.dev`. For a private catalog set `BUCKMOD_REGISTRY`
+or pass `--registry URL` to each import. The endpoint belongs to the client.
+The root manifest selects packages by `owner/package@version`.
 
-```sh
-buckmod -C ../demo --registry "$REGISTRY_URL" add acme/fmt@1
-```
-
-For declarations that use a shared version file or register a toolchain,
-run [buckmod sync](cli.md#import-after-manual-edits). The examples use
-a generated project in `../demo`. For standalone libraries that omit the project
-launcher, set `BUCK2` to an absolute path to the patched client or install
-it as `buck2` on `PATH`. First add an exact version such as
-`"fmt": "acme/fmt@1"` to `deps` in `MODULE.bzl`. Then import its records.
-
-```sh
-buckmod -C ../demo sync --registry "$REGISTRY_URL"
-```
-
-The CLI verifies the catalog and supplies its records in one invocation.
-Commit the updated declaration and lock. Buck2 needs only the
-resolver and the locked records to replay this choice. Fetching a package
-archive for the first build still requires access to its source URL.
+Use `buckmod add` for a literal entry in `deps` or `dev_deps`. For a
+shared version file or toolchain registration, edit the declaration and
+run `buckmod sync`. Both paths verify the catalog and pass it to the
+bundled resolver. The lock retains the records needed to replay that
+selection. The first build can still fetch archives from their source URLs.
 
 To switch a fresh starter to the official C++ packages, run these commands
 from a reviewed Buckmod checkout.
@@ -100,73 +95,76 @@ modules, toolchain and developer tools.
 
 ```sh
 cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
-buckmod -C ../demo sync --registry https://registry.buckmod.dev
-(cd ../demo && ./buck2 mod graph && ./buck2 run //app:app)
+buckmod -C ../demo sync
+(cd ../demo && ./buck2 mod check && ./buck2 mod graph && ./buck2 run //app:app)
 ```
 
 The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
-Commit the updated manifest, any version list
-and the lock.
+Commit the updated manifest, version list and lock.
 
 ## Update a project
 
-Run `buckmod outdated` to inspect direct pins. Use `buckmod update` to
-review all proposed registry upgrades, or name the dependencies to change
-together. The [dependency editor](cli.md) also accepts a new Git commit
-with `buckmod update NAME --rev COMMIT`. It runs resolution and verification
-when you accept a change.
+Choose the input you want to change. Run these commands in the project.
 
-After editing `MODULE.bzl` by hand, run `./buck2 mod resolve` and `./buck2 mod check`.
-When an exact release is missing, import it from the trusted endpoint.
-Supply the URL for each import. Upgrade the launcher to change the resolver.
+| Input | How to update |
+| --- | --- |
+| Template files | Review the new tag, then run `uvx copier update --trust` from a clean checkout. |
+| Buck2, Prelude and the resolver | Replace the [DotSlash launcher](https://github.com/buckmod/clangup/blob/main/docs/toolchains.md#installing-host-build-tools) and check `./buck2 mod --help`. |
+| Git entry in `deps` or `dev_deps` | Pass a full commit to `buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `buckmod outdated`. |
+| Literal registry versions | Inspect `buckmod outdated` and preview `buckmod update --dry-run`. Run `buckmod update` to review and accept. |
+| Shared `versions.json` or toolchain registration | Edit the source of the value. For missing registry records, run `buckmod sync`. |
 
-```sh
-buckmod -C ../demo sync --registry "$REGISTRY_URL"
-```
+The [editor](cli.md) resolves and checks accepted edits. After changing
+the launcher or editing direct sources by hand, run `./buck2 mod resolve`
+and `./buck2 mod check`. Review and commit the changed inputs and lock together.
 
-For an audited import, the HTTP client also accepts `--snapshot SHA256`
-alongside the URL. The digest identifies the download only. The client
+For an audited import run `buckmod sync --snapshot SHA256`.
+The digest identifies the download only. The client
 restores its own writes on verification failure and preserves detected concurrent edits.
 Keep builds idle during an update and review the resulting diff.
 
 ## Build a locked project
 
-Install DotSlash, Python and a local Clang toolchain with libc++, LLD,
-clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
+Install DotSlash, Git, Python 3.11+ and a local Clang toolchain with libc++,
+LLD and clang-scan-deps. For style checks also install clang-format and clang-tidy. The launcher pins a Buck2
 build with bundled Buckmod, strict mappings and HTTP archive cells.
 Run `./buck2 mod --help` to inspect the native commands. The lock supplies
 the cells used by the project's BXL aliases.
 
 ```sh
 cd ../demo
-./buck2 mod resolve
 ./buck2 mod check
 ./buck2 mod graph
 ./buck2 run //app:app
 ./buck2 run //app:app -m release
 ```
 
-Commit the lock. A fresh checkout can build directly
-from the lock. Run `./buck2 mod check` in CI to catch stale settings.
-Buckmod reads the lock as a tracked file before loading build targets.
-After changing the manifest or launcher, regenerate the lock
-with the commands above. Use a shared base URL for other machines.
+Run `./buck2 mod check` in CI before any lock generation so stale
+settings fail the check. Use the same configuration overrides as the build.
 
 The starter includes `buck/clangup.bzl` from its pinned toolchain revision.
 The root loads it before package cells are available. When updating the
 toolchain, review the adapter at the same revision and update both together.
-On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
-over `../demo/MODULE.bzl`, keep the example `versions.json` and repeat the import to use a pinned Clang
-from R2. The example still uses host libraries. With the original
-host registration, setting `[rules_cppm] compiler = gcc` in
-`.buckconfig.local` selects the installed GCC toolchain.
+On Linux x86-64 the [compiler example](../examples/registry/clangup.bzl)
+pins Clang from R2 and uses host libraries. To try it with a catalog
+that includes the requested Clang record, use the example as `MODULE.bzl`,
+keep `versions.json` and repeat the import. With the starter's default
+registration, select an installed GCC in `.buckconfig.local`.
+
+```ini
+[rules_cppm]
+compiler = gcc
+```
 
 ## Build for Linux with a pinned SDK
 
 Git workspaces can supply [explicit clangup release records](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources)
 and keep their Git rule pins. The examples in this section use the
 registry client to import both package versions and SDK metadata.
+Set `REGISTRY_URL` to a catalog containing those records. A registry can
+serve the three rules packages without any SDK records. In that case use
+the direct release converter with the starter's Git pins.
 
 On a Linux x86-64 glibc host, install the [SDK declaration](../examples/registry/linux-sdk.bzl)
 in the local example. It pairs the Clang 23.1.8 compiler with target
@@ -179,7 +177,6 @@ cp examples/registry/versions.json ../demo/
 cp examples/registry/linux-sdk.bzl ../demo/MODULE.bzl
 buckmod -C ../demo sync --registry "$REGISTRY_URL"
 cd ../demo
-./buck2 mod resolve
 ./buck2 mod check
 ./buck2 run //app:app
 ./buck2 build //app:app -m arm

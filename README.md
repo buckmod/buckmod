@@ -16,7 +16,7 @@ For a short guide to updating locks and diagnosing cell visibility, see the
 ## Start a C++ workspace
 
 Create a project with [buck2-cpp-starter](https://github.com/buckmod/buck2-cpp-starter).
-Install Git, [uv](https://docs.astral.sh/uv/), DotSlash and a C++ toolchain.
+Install Git, [uv](https://docs.astral.sh/uv/), DotSlash, Python 3.11+ and a C++ toolchain.
 Choose a new directory outside any Buck2 workspace. Review the template
 before using `--trust`, which allows Copier to run its setup commands.
 
@@ -28,12 +28,26 @@ cd demo
 ./buck2 test //...
 ```
 
-The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2 and the C++ packages. Commit the generated configuration and
-lock with your project. Subsequent checkouts build directly with Buck2.
-Use [a registry](docs/workspaces.md#select-a-registry) to add exact package
-versions alongside Git pins. See [workspace updates](docs/workspaces.md#update-a-project)
-for changing pins and [the static registry protocol](docs/registry.md) to
-host a catalog.
+The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2 and
+its bundled resolver in `./buck2`. Copier resolves the Git pins in `MODULE.bzl`
+and checks the result. Commit the launcher, configuration, manifest and
+`.buckconfig.d/modules.lock`. A fresh checkout can build directly.
+
+## Choose a command
+
+| Task | Run from the project root |
+| --- | --- |
+| Verify a checkout in CI | `./buck2 mod check` |
+| Inspect the dependency graph or a selected source | `./buck2 mod graph` or `./buck2 mod explain rules_cppm` |
+| Refresh a lock after editing Git or local dependencies | `./buck2 mod resolve` followed by `./buck2 mod check` |
+| Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `buckmod sync` |
+| Inspect compiler and runtime choices in the starter | `./buck2 bxl explain -- --target root//app:app` |
+
+The project launcher provides the `mod` commands. The optional Rust
+client handles registry access and edits. The `bxl explain` alias comes
+from the project's C++ toolchain. See [workspace updates](docs/workspaces.md#update-a-project)
+for upgrading each part independently and [registry publication](docs/registry.md)
+for hosting a catalog.
 
 To share a library, give its module a unique name and declare the
 [platform cells its build files use](docs/toolchains.md#share-a-library-through-git).
@@ -47,13 +61,17 @@ existing workspace to manage literal `deps` and `dev_deps` in `MODULE.bzl`.
 
 ```sh
 cargo install --locked --path cli
-cd ../demo
-buckmod outdated
-buckmod update --dry-run
+buckmod -C ../demo outdated --json
+buckmod -C ../demo update --dry-run
 ```
 
-The [Rust client](docs/cli.md) imports records with `buckmod sync`.
-Use `add`, `remove` and `update` to edit direct dependencies.
+These examples assume the project is next to the Buckmod checkout.
+Git dependencies appear as `pinned`. To move one, supply its new commit
+with `buckmod -C ../demo update rules_cppm --rev "$COMMIT" --dry-run`.
+Bulk updates select newer stable registry releases.
+
+Use the [Rust client's](docs/cli.md) `add`, `remove` and `update` commands
+to edit direct dependencies.
 Review a diff and confirm by default, or use `--yes` to apply directly.
 The editor runs the project's `buck2 mod resolve` and `buck2 mod check`
 after each accepted edit. Commit the declaration and lock together.
@@ -199,15 +217,6 @@ these aliases. After removing a tool, remove its aliases as well.
 The built-in `mod` subcommands remain available during this change.
 
 ## Inspect and verify
-
-| Workspace command | Result |
-| --- | --- |
-| `buckmod sync` | Import a verified catalog and check the resulting lock. |
-| `./buck2 mod resolve` | Reuse locked records and direct source metadata to replace the lock if it changed. |
-| `./buck2 mod resolve --records FILE` | Supply additional exact records from a project-relative JSON file for this invocation. |
-| `./buck2 mod check` | Verify the lock, effective settings and registered cells. |
-| `./buck2 mod graph` | Show versions and direct edges. |
-| `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
 The resolver evaluates the declaration once. For Git and archive pins it
 reads the public package record from the producer lock through Buck2's

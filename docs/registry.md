@@ -2,7 +2,10 @@
 
 A registry serves package records and archives over HTTP. The Rust client
 fetches and verifies the index. Buck2's bundled resolver selects the exact
-records the workspace needs and writes them to the lock.
+records the workspace needs and writes them to the lock. For the
+consumer workflow, see [selecting a registry](workspaces.md#select-a-registry).
+The client caches a snapshot by digest. The committed lock identifies the
+selected records and their source archives, so replay needs no catalog lookup.
 
 Choose a publishing workflow based on who controls the catalog.
 
@@ -34,8 +37,9 @@ manifest = module(
 
 Publish dependencies first. The [release client](../registry/release.py)
 reads the public record from the tagged `.buckconfig.d/modules.lock`.
-Run `./buck2 mod resolve`, check the result with `./buck2 mod check` in CI
-and commit the lock before tagging. The Worker streams the archive, verifies
+Import missing records with `buckmod sync` or resolve from the locked records with
+`./buck2 mod resolve`. Commit the lock before tagging and run
+`./buck2 mod check` on that commit in CI. The Worker streams the archive, verifies
 the package name, version and declared metadata, and checks each reachable
 dependency against registry history before binding a name or advancing
 the snapshot. The publisher never evaluates package Starlark.

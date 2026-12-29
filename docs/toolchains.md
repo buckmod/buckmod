@@ -36,6 +36,7 @@ load("@buckmod//:defs.bzl", "local", "module", "toolchain")
 
 manifest = module(
     "app",
+    platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": local("vendor/rules_cppm", package = "buckmod/rules_cppm")},
     dev_deps = {"cpp_devtools": local("vendor/cpp_devtools", package = "buckmod/cpp_devtools")},
     toolchains = [toolchain("buckmod/rules_cpp_toolchain", local("vendor/rules_cpp_toolchain"))],
@@ -45,11 +46,13 @@ manifest = module(
 The compiler and query cells require the same `rules_cppm` version. The
 direct source declares that version and supplies the shared providers.
 The installed compiler is the default. To pin a Linux SDK directly, use
-the release converter from the Buckmod checkout and keep the resulting
-file at the project root.
+the [release converter](../tools/clangup_index.py) from a sibling Buckmod
+checkout. Run it from the project root. It downloads metadata for these
+three components. Buck2 downloads the selected archives when needed.
 
 ```sh
-python3 tools/buckmod/tools/clangup_index.py clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 > releases.json
+python3 ../buckmod/tools/clangup_index.py \
+    clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 > releases.json
 ```
 
 The starter includes `buck/clangup.bzl`. For a custom workspace copy it
@@ -59,7 +62,9 @@ Load `load("//:releases.json", releases = "value")` and
 `load("//buck:clangup.bzl", "clangup", "sdk")` at the top
 of the manifest. Replace the compiler registration with the following
 expression. Explicit records supply the entire catalog for that registration.
-Commit them alongside the lock. Buck2 fetches the selected artifacts on demand.
+Commit `releases.json` alongside the lock. In a Git starter keep the
+existing `git(...)` value as `rules` in place of `local(...)` below.
+Set `module_name` to the same package identity as the original registration.
 
 ```python
 clangup(
@@ -71,6 +76,15 @@ clangup(
     host = "x86_64-unknown-linux-gnu",
     targets = {"host": sdk("x86_64-unknown-linux-gnu", "el7@2026.12.1-1")},
 )
+```
+
+Verify both the provider and the target configuration in the project.
+
+```sh
+./buck2 mod resolve
+./buck2 mod check
+./buck2 mod explain cxx_rules
+./buck2 bxl explain -- --target root//app:app
 ```
 
 ## Register a toolchain from a registry
@@ -86,14 +100,16 @@ load("@buckmod//:defs.bzl", "module", "toolchain")
 
 manifest = module(
     "app",
+    platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
     dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.3"},
     toolchains = [toolchain("buckmod/rules_cpp_toolchain", "0.1.2")],
 )
 ```
 
-The registry derives these fields from each native package's
-`MODULE.bzl`. The same `rules_cppm` cell supplies the providers read by
+Run `buckmod sync` from the project root to import these package records.
+The registry reads the public record from each producer's committed
+`.buckconfig.d/modules.lock`. The same `rules_cppm` cell supplies the providers read by
 the compiler, library and developer tools.
 
 | Record | Additional fields |
@@ -123,8 +139,8 @@ optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
 detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/main) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
-The [inline test fixture](../tests/fixtures/inline/library.bzl) adds
-`mtest` to the library's development dependencies. Its private registry
+The [inline test fixture](../tests/fixtures/inline/library.bzl) uses
+`mtest` from the library's development dependencies. Its private registry
 record imports `rules_cppm`, Prelude and the workspace toolchains.
 The public API test runs a separate importer through Prelude's `sh_test`.
 
@@ -155,8 +171,9 @@ standalone checkout.
 
 ## Use a published Clang with host libraries
 
-When the project only needs a pinned compiler, include its release in
-the registry and use the following declaration in `MODULE.bzl`. Buck2
+For this example the selected registry must include the compiler release
+as well as the rules packages. Use `buckmod sync` after editing `MODULE.bzl`.
+Keep the starter's `cpp_devtools` entry if you use its BXL aliases. Buck2
 fetches Clang on demand. The host supplies the SDK and standard library
 selected by the C++ toolchain. A compiler pin alone does not make host
 libraries reproducible.
@@ -167,6 +184,7 @@ load("//buck:clangup.bzl", "clangup")
 
 manifest = module(
     "app",
+    platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
     toolchains = [clangup(
         rules = "buckmod/rules_cpp_toolchain@0.1.2",
@@ -190,6 +208,7 @@ load("//buck:clangup.bzl", "clangup", "sdk")
 host = "x86_64-unknown-linux-gnu"
 manifest = module(
     "app",
+    platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
     toolchains = [clangup(
         rules = "buckmod/rules_cpp_toolchain@0.1.2",

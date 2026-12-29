@@ -7,6 +7,13 @@ current stable Rust toolchain, a C compiler and CMake. Run the resulting
 Buck2 client's bundled resolver selects the graph and generates
 `.buckconfig.d/modules.lock`.
 
+For a Git-based [starter](workspaces.md#create-a-git-workspace), run
+`buckmod outdated --json` to see the pinned commits. Git and archive pins
+need an explicit replacement. Bulk `update` considers literal registry
+versions only. For computed values such as `versions["rules_cppm"]`,
+edit the version file and run `buckmod sync`. For an existing checkout
+with no dependency changes, use `./buck2 mod check` directly.
+
 ## Review or apply an edit
 
 By default, `add`, `remove` and `update` show a unified diff of

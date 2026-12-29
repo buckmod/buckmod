@@ -1,6 +1,6 @@
 ---
 name: buckmod
-description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependencies, verify modules.lock, debug scoped cell mappings and toolchain registrations, and import and replay exact release records. Use for workspace and dependency questions. Use rules-cppm for C++ module compilation and editor diagnostics.
+description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependencies, verify modules.lock, debug scoped cell mappings and toolchain registrations, and import and replay exact release records. Use for workspace questions, Git pins, registry sync, and add, remove, update or outdated with the optional Rust CLI. Use rules-cppm for C++ module compilation and editor diagnostics.
 ---
 
 # Buckmod workspaces
@@ -15,9 +15,15 @@ containing your changes to exercise resolver edits in a consumer.
 
 ## Build or update a checkout
 
-Build a locked checkout directly. Buck2 reads cell definitions before BXL
-starts. For literal `deps` and `dev_deps`, use the optional
-[dependency editor](../../../docs/cli.md) installed with
+Build a locked checkout directly. In CI run `./buck2 mod check` before
+any regeneration. Inspect `./buck2 --version` and the DotSlash launcher
+when the project lacks `mod`. The launcher pins Buck2, Prelude and the
+resolver together. Use `./buck2 mod explain cxx_rules` for provider
+selection and `./buck2 bxl explain -- --target root//app:app` for the
+configured compiler and runtime.
+
+Buck2 reads cell definitions before BXL starts. For literal `deps` and `dev_deps`, use the optional
+[dependency editor](https://github.com/buckmod/buckmod/blob/main/docs/cli.md) installed with
 `cargo install --locked --path cli` from a Buckmod checkout.
 Inspect `buckmod outdated --json`. Preview `buckmod add OWNER/NAME@VERSION`,
 `buckmod remove ALIAS` or `buckmod update ALIAS` with `--dry-run`.
@@ -26,7 +32,9 @@ a private catalog. Use explicit `owner/package@version` selectors for
 namespaced dependencies, including siblings from the same owner. For direct sources,
 put the qualified identity in `package` and keep the alias as the key.
 The Rust CLI defaults to the final path component. Use `--as` to change it.
-Confirm interactively or use `--yes` for an authorized scripted edit.
+Expect Git dependencies to appear as `pinned`. Supply a full commit to
+`buckmod update ALIAS --rev COMMIT`. Bulk updates consider literal
+registry versions only. Confirm interactively or use `--yes` for an authorized scripted edit.
 The client resolves and verifies accepted edits. Check the resulting
 manifest and lock diff together.
 
@@ -39,7 +47,7 @@ registry records. Commit the manifest and lock together.
 ./buck2 mod check
 ```
 
-The root owns [BXL aliases](../../../README.md#bxl-aliases). Inspect
+The root owns [BXL aliases](https://github.com/buckmod/buckmod/blob/main/README.md#bxl-aliases). Inspect
 `[bxl_aliases]` and run `./buck2 bxl compdb -- --help` after changing a
 provider. Remove unused aliases when dropping a development dependency.
 The toolchain supplies `explain` independently. Keep Buck2 options before
@@ -78,16 +86,17 @@ published edges while editing files. Load `checkout` from `@buckmod//:defs.bzl`.
 
 Toolchain callbacks use `ctx.release("component@version")` to retrieve a
 complete target map. A missing release requires an explicit import.
+Check the chosen catalog for SDK records separately from its rules packages.
 Use the starter's `buck/clangup.bzl` for pinned SDKs. Keep the adapter
 in sync with the selected rules_cpp_toolchain revision. The root can pass explicit clangup release records via `releases`. See
-[direct toolchains](../../../docs/toolchains.md#use-direct-sources). Run `./buck2 mod resolve` in
+[direct toolchains](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources). Run `./buck2 mod resolve` in
 each producer and check its lock before tagging. The bundled resolver reads
 direct producer locks through Buck2. Transitive source edges come from their locks.
 
 ## Bootstrap or publish
 
 Use [buck2-cpp-starter](https://github.com/buckmod/buck2-cpp-starter) for a new C++ workspace.
-Install Git, uv, DotSlash and a C++ toolchain. Review the template before
+Install Git, uv, DotSlash, Python 3.11+ and a C++ toolchain. Review the template before
 granting task execution. Run from the parent of the destination directory.
 
 ```sh
@@ -104,21 +113,24 @@ For template updates between tags start with a clean checkout, review
 the template and run `uvx copier update --trust`. Check the resulting diff.
 
 For an existing project, select exact releases in `MODULE.bzl` first.
-[Import the selected records](../../../docs/workspaces.md#select-a-registry).
+[Import the selected records](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry).
 With the Rust client installed, run `buckmod -C ../demo sync --registry URL`
-to import missing releases. The URL is needed for each import. For a
+to import missing releases. The default is `https://registry.buckmod.dev`.
+Set `BUCKMOD_REGISTRY` or pass `--registry URL` on each private import.
+`--offline` reuses cached metadata. Buck2 can still fetch source archives. For a
 project-relative JSON release map, run `./buck2 mod resolve --records FILE`
 in the project. Review the manifest and lock together. Subsequent checks
-reuse locked metadata. A missing record needs another import. Keep the
-public projection separate from development tools and SDKs
-in `# buckmod.records`. Verify the origin of records before trusting a lock.
+reuse locked metadata. Inspect `# buckmod.package` for the public graph
+consumers inherit. The root's `# buckmod.records` also carries records
+for its own development tools and SDKs. Verify the origin of records
+before trusting a lock.
 
 The root registers `rules_cpp_toolchain`, declares `rules_cppm` in
 `deps` and can request `cpp_devtools` in `dev_deps`. Check
 `./buck2 bxl compdb -- --help` for compdb arguments. Use `root//` target labels
 and follow the rules-cppm skill for module builds and developer tools.
 
-For a private catalog follow [the protocol](../../../docs/registry.md).
+For a private catalog follow [the protocol](https://github.com/buckmod/buckmod/blob/main/docs/registry.md).
 Run `python3 -m registry.publish DATA --sources .. --output dist` from
 Buckmod. Use the public `--base-url` for shared hosting. Serve `dist` at
 that same URL. Keep `history.json` with the publisher and back it up. Use one
@@ -143,7 +155,7 @@ Use the role alias
 `cxx_rules` in workspace adapters and for `bxl explain`. Only the root
 registers implementations. Each official Git repository is a complete cell.
 For publication, register the GitHub owner once
-in `namespaces.json`. Use the [OIDC release workflow](../../../docs/registry.md#publish-from-github)
+in `namespaces.json`. Use the [OIDC release workflow](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#publish-from-github)
 at `.github/workflows/publish.yml` with a reviewed action pin. Match
 `module("codec", version = "1.0.0")` in `acme/codec` to the tag `v1.0.0`.
 Publish dependencies first and use fully qualified cross-owner selectors.
