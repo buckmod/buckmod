@@ -4,38 +4,38 @@
   "name": "buck2",
   "platforms": {
     "linux-aarch64": {
-      "size": 35776035,
+      "size": 35775635,
       "hash": "sha256",
-      "digest": "894137788232e0fb79074942d278327527e31f5b91fbdc6880d82395d7b999af",
+      "digest": "46d02af815919abc6dca2f1cad624fd7186b571b3bf93d7b9b246f6adfa82b16",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
         {
-          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.2/targets/aarch64-unknown-linux-gnu/buck2.tar.zst"
+          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.3/targets/aarch64-unknown-linux-gnu/buck2.tar.zst"
         }
       ]
     },
     "macos-aarch64": {
-      "size": 30864988,
+      "size": 30864743,
       "hash": "sha256",
-      "digest": "43b463c4979bd8dc653ff3567fc39d16bd5db597724af40ab891655fab7ce066",
+      "digest": "59849efde75bd535c2eeabb2d37926f36a4a291304a290097dbddaa61087ee59",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
         {
-          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.2/targets/arm64-apple-darwin/buck2.tar.zst"
+          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.3/targets/arm64-apple-darwin/buck2.tar.zst"
         }
       ]
     },
     "linux-x86_64": {
-      "size": 35717125,
+      "size": 35717242,
       "hash": "sha256",
-      "digest": "4d789c4acdd1ce39e9e3020aca393048590a53b3127e6c96ffa80424e4b11b9c",
+      "digest": "d1c192c156b1cb4f47b8a886806a3fd4d95a67f353799bd29e6ce38ada098b79",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
         {
-          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.2/targets/x86_64-unknown-linux-gnu/buck2.tar.zst"
+          "url": "https://dl.clangup.dev/tools/buck2/2026-12-15-clangup.3/targets/x86_64-unknown-linux-gnu/buck2.tar.zst"
         }
       ]
     }
