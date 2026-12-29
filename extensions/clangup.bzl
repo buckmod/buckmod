@@ -16,8 +16,8 @@ def clangup(*, rules, compiler, host, module_name = "rules_cpp_toolchain", runti
         inputs = struct(compiler = compiler, host = host, runtime = runtime, targets = targets),
     )
 
-def _contract(catalog, package, target):
-    record = catalog.get(package, {}).get(target)
+def _contract(release, package, target):
+    record = release(package).get(target)
     if type(record) != "dict" or type(record.get("sdk")) != "dict":
         return {}
     return record["sdk"]
@@ -44,8 +44,8 @@ def _select(ctx):
     if ctx.role != "cxx":
         return "Expected the cxx toolchain role"
     args = ctx.inputs
-    catalog = ctx.catalog
-    compiler = _contract(catalog, args.compiler, args.host)
+    release = ctx.release
+    compiler = _contract(release, args.compiler, args.host)
     if compiler.get("role") != "compiler" or compiler.get("driver") != "clang" or not args.host.endswith("-linux-gnu"):
         return "Expected a Linux Clang compiler for {}#{}".format(args.compiler, args.host)
     version = _version(args.compiler)
@@ -59,7 +59,7 @@ def _select(ctx):
             profiles = {},
             options = {"distribution": ":cxx_compiler"},
         )
-    source = _contract(catalog, args.runtime, "source")
+    source = _contract(release, args.runtime, "source")
     if (
         _version(args.runtime) != version or
         source.get("role") != "runtime_source" or
@@ -77,13 +77,13 @@ def _select(ctx):
             return "Unsupported target or linkage for " + name
         if not _version(spec.sysroot) or type(spec.source) != "bool" or type(spec.cpu) != "string":
             return "Expected a versioned sysroot, a boolean source flag and a CPU string for " + name
-        root = _contract(catalog, spec.sysroot, triple)
+        root = _contract(release, spec.sysroot, triple)
         abi = root.get("abi", {})
         libc = "musl" if triple.endswith("-musl") else "glibc"
         if root.get("role") != "sysroot" or type(abi) != "dict" or abi.get("libc") != libc or not abi.get("libc_version"):
             return "Expected a matching sysroot for {}#{}".format(spec.sysroot, triple)
         sysroot = _input(artifacts, "sysroot", spec.sysroot, triple)
-        runtime = _contract(catalog, args.runtime, triple)
+        runtime = _contract(release, args.runtime, triple)
         binary = None
         if not spec.source and runtime:
             if runtime.get("role") != "runtime" or runtime.get("compiler") != "clang" or runtime.get("compiler_version") != version:

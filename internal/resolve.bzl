@@ -46,7 +46,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, index, pending, nodes, records, allowed = None):
+def _expand(m, release, pending, nodes, records, allowed = None):
     for _ in range(4096):
         if not pending:
             return None
@@ -90,9 +90,9 @@ def _expand(m, index, pending, nodes, records, allowed = None):
                 path = source.get("path")
                 entry = {k: v for k, v in public.items() if k != "version"} | ({} if path else source)
             else:
-                entry = index().get(label)
+                entry = release(label)
                 if entry == None:
-                    return "{} requires {}. Provide a source or a registry record.".format(owner, label)
+                    return "{} requires {}. Provide a source or import the exact release with mod resolve --records.".format(owner, label)
             if type(entry) == "dict" and "artifacts" in entry:
                 return label + " is an artifact release, not a module"
             error = check_entry(entry, path != None, source_deps = source != None)
@@ -159,7 +159,7 @@ def _cycle(nodes):
 
     return None
 
-def _extend(m, index, nodes, records):
+def _extend(m, release, nodes, records):
     # Each extension sees the same application graph. Merge all requests together.
     tags = {m.name: m.tags}
     for name in sorted(nodes):
@@ -182,7 +182,7 @@ def _extend(m, index, nodes, records):
             return "Extension {}: {}".format(key, error)
         outputs[key] = deps
         requests.extend(_requests("extension " + key, deps))
-    error = _expand(m, index, requests, nodes, records)
+    error = _expand(m, release, requests, nodes, records)
     if error:
         return error
     for name, node in nodes.items():
@@ -220,8 +220,8 @@ def _bind(m, nodes, outputs):
         root[alias] = tc.name
     return root
 
-def resolve(m, index = {}, records = None):
-    """Load the registry only when a selected edge or toolchain needs it."""
+def resolve(m, releases = {}, records = None):
+    """Track the exact module and SDK records consulted by this project."""
     error = check_root(m)
     if error:
         return error
@@ -231,14 +231,12 @@ def resolve(m, index = {}, records = None):
             return records(name, source)
         return (records or {}).get(name)
 
-    indexes = []
-    def catalog():
-        if not indexes:
-            item = index() if type(index) == "function" else index
-            if type(item) != "dict":
-                fail("Expected registry index")
-            indexes.append(item)
-        return indexes[0]
+    used = {}
+    def release(key):
+        entry = releases.get(key)
+        if entry != None:
+            used[key] = entry
+        return entry
 
     nodes = {}
     for owner, deps, kind in [
@@ -246,13 +244,13 @@ def resolve(m, index = {}, records = None):
         (m.name + " (dev)", m.dev_deps, "dev"),
         (m.name, m.deps, None),
     ]:
-        error = _expand(m, catalog, _requests(owner, deps), nodes, lookup, kind)
+        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind)
         if error:
             return error
     error = _cycle(nodes)
     if error:
         return error
-    outputs = _extend(m, catalog, nodes, lookup)
+    outputs = _extend(m, release, nodes, lookup)
     if type(outputs) != "dict":
         return outputs
     aliases = _bind(m, nodes, outputs)
@@ -264,9 +262,14 @@ def resolve(m, index = {}, records = None):
     for name in list(m.overrides) + list(m.local_paths):
         if name not in nodes:
             return "Unused root override: " + str(name)
-    if any([t.implementation != None and t.releases == None for t in m.toolchains]):
-        catalog()
-    selected = registrations(m.toolchains, nodes, indexes[0] if indexes else {})
+    explicit = {}
+    selected = registrations(m.toolchains, nodes, release, explicit)
     if type(selected) == "string":
         return selected
-    return struct(index = indexes[0] if indexes else {}, uses_registry = bool(indexes), nodes = {name: nodes[name] for name in sorted(nodes)}, root = aliases, toolchains = selected)
+    return struct(
+        used = {k: used[k] for k in sorted(used)},
+        explicit = explicit,
+        nodes = {name: nodes[name] for name in sorted(nodes)},
+        root = aliases,
+        toolchains = selected,
+    )

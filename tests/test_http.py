@@ -98,37 +98,31 @@ class Workspace(unittest.TestCase):
         )
 
     def resolve(self):
-        path = self.root / ".buckconfig.d/modules.lock"
-        path.parent.mkdir(exist_ok=True)
-        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
-        path.write_text(lock)
+        self.run_mod("resolve", "--records", "records.json")
         self.buck("bxl", "buckmod//mod.bxl:check")
-        return lock
+        return (self.root / ".buckconfig.d/modules.lock").read_text()
 
-    def config(self, resolver, index, snapshot="registry"):
-        catalog = self.archive(snapshot, {"index.json": json.dumps(index)})
+    def config(self, resolver, index):
+        (self.root / "records.json").write_text(json.dumps(index))
         config = """[cells]
 root = .
 buckmod = tools/buckmod
-registry = registry
 prelude = prelude
 toolchains = toolchains
 none = none
 [external_cells]
 prelude = bundled
 buckmod = archive
-registry = archive
 [cell_mappings]
-buckmod = root,registry
+buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 [build]
 execution_platforms = prelude//platforms:default
 [parser]
 target_platform_detector_spec = target://...->prelude//platforms:default
 """
-        for name, pin in [("buckmod", resolver), ("registry", catalog)]:
-            config += f"[external_cell_{name}]\n"
-            config += "".join(f"{key} = {value}\n" for key, value in pin.items())
+        config += "[external_cell_buckmod]\n"
+        config += "".join(f"{key} = {value}\n" for key, value in resolver.items())
         return COMMANDS + config
 
 
@@ -170,7 +164,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.root.mkdir()
         try:
             files[".buckconfig"] = (
-                self.config(resolver, base, "private") + "[expected]\ncompiler = own\n"
+                self.config(resolver, base) + "[expected]\ncompiler = own\n"
             )
             for name, text in files.items():
                 dest = self.root / name
@@ -211,7 +205,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.buck("build", "//:app")
         self.assertCountEqual(
             self.requests,
-            ["/buckmod.tar.gz", "/registry.tar.gz", "/other.tar.gz", "/lib.tar.gz"],
+            ["/buckmod.tar.gz", "/other.tar.gz", "/lib.tar.gz"],
         )
         for name in ["registry", "buckmod", "cxx_rules", "devtools"]:
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
@@ -295,12 +289,11 @@ manifest = module(
         path = self.root / ".buckconfig.d/modules.lock"
         lock = self.resolve()
         self.assertEqual(lock, self.buck("bxl", "buckmod//mod.bxl:resolve"))
-        self.assertCountEqual(self.requests, ["/registry.tar.gz", "/buckmod.tar.gz"])
+        self.assertCountEqual(self.requests, ["/buckmod.tar.gz"])
         self.buck("build", "//:app")
         self.assertCountEqual(
             self.requests,
             [
-                "/registry.tar.gz",
                 "/buckmod.tar.gz",
                 "/library.tar.gz",
                 "/adapter.tar.gz",

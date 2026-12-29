@@ -4,12 +4,30 @@ import json
 
 from test_registry import Workspace
 
-from registry.protocol import digest, discover, encode, endpoint, pointer, snapshot_key
+from registry.protocol import (
+    digest,
+    discover,
+    encode,
+    endpoint,
+    pointer,
+    snapshot_key,
+    unpack_index,
+)
 from registry.publish import pack, publish
 from tools.bootstrap import bootstrap
 
 
 class Protocol(Workspace):
+    def test_record_transport(self):
+        for files in (
+            {"another.json": (b"{}", False)},
+            {"index.json": (b"[]", False)},
+            {"index.json": (b'{"a@1":{}, "a@1":{}}', False)},
+            {"index.json": (b"{}", False), "other": (b"", False)},
+        ):
+            with self.subTest(files=files), self.assertRaises(ValueError):
+                unpack_index(pack(files))
+
     def test_discovery(self):
         _, requests = self.serve()
         self.dist.mkdir()
@@ -71,14 +89,13 @@ class Protocol(Workspace):
         self.addCleanup(self.buck, "kill")
         self.copy_project(self.project, catalog=False)
         self.pin_resolver(self.project)
-        bootstrap(self.project, base, snapshot=sha)
         cfg = self.project / ".buckconfig.d"
         self.assertFalse((self.project / "versions.json").exists())
         manifest = self.project / "MODULE.bzl"
         manifest.write_text(
             manifest.read_text().replace("deps = {", 'deps = {"company": "1",', 1)
         )
-        self.buck("mod", "resolve")
+        bootstrap(self.project, base, snapshot=sha)
         self.buck("mod", "check")
         lock = (cfg / "modules.lock").read_text()
         self.assertIn(self.origin + "/company.tar.gz", lock)

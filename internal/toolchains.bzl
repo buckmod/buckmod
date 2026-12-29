@@ -2,10 +2,28 @@
 
 load(":validate.bzl", "archive_error", "check_deps")
 
-def _plan(tc, catalog, role):
+def _plan(tc, lookup, role, explicit):
     if tc.implementation == None:
         return {"artifacts": {}, "profiles": [], "options": {}}
-    plan = tc.implementation(struct(role = role, inputs = tc.inputs, catalog = catalog))
+
+    missing = []
+    def release(package):
+        name, _, version = package.partition("@")
+        if check_deps({name: version}):
+            fail("Expected a component@version release: " + package)
+        if tc.releases == None:
+            record = lookup(package)
+        else:
+            record = tc.releases.get(package)
+            explicit.setdefault(role, {})[package] = record
+        if type(record) != "dict" or type(record.get("artifacts")) != "dict":
+            missing.append(package)
+            return {}
+        return record["artifacts"]
+
+    plan = tc.implementation(struct(role = role, inputs = tc.inputs, release = release))
+    if missing:
+        return "Missing SDK release " + missing[0] + ". Supply its complete target set."
     if type(plan) == "string":
         return plan
     artifacts = {}
@@ -16,7 +34,7 @@ def _plan(tc, catalog, role):
         name, _, version = package.partition("@")
         if check_deps({name: version}) or check_deps({target: "1"}):
             return "Invalid artifact selector: " + repr(spec)
-        item = catalog.get(package, {}).get(target)
+        item = release(package).get(target)
         if type(item) != "dict":
             return "Missing artifact {}#{}".format(package, target)
         error = archive_error(item)
@@ -38,17 +56,15 @@ def _plan(tc, catalog, role):
             return "Invalid target profile: " + repr(name)
     return {"artifacts": artifacts, "profiles": plan.profiles.items(), "options": plan.options}
 
-def registrations(toolchains, nodes, index):
+def registrations(toolchains, nodes, lookup, explicit):
     selected = {}
     if not toolchains:
         return selected
     for tc in toolchains:
         role = nodes[tc.name].entry["toolchain"]
-        releases = index if tc.releases == None else tc.releases
-        if type(releases) != "dict":
+        if tc.releases != None and type(tc.releases) != "dict":
             return "Expected artifact release records for " + tc.name
-        catalog = {k: v["artifacts"] for k, v in releases.items() if type(v) == "dict" and type(v.get("artifacts")) == "dict"}
-        plan = _plan(tc, catalog, role)
+        plan = _plan(tc, lookup, role, explicit)
         if type(plan) == "string":
             return tc.name + ": " + plan
         row = {"module": tc.name, "version": nodes[tc.name].version}

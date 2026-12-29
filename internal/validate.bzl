@@ -195,7 +195,7 @@ def bind_imports(owner, deps, use_repo, rename, platform, outputs):
         aliases[local] = selection(name, deps[name])[0]
     allowed = ["prelude", "toolchains"]
     if owner == "root":
-        allowed.extend(["registry", "buckmod"])
+        allowed.append("buckmod")
     for name in platform:
         if name not in allowed:
             return "Invalid bootstrap cell: " + repr(name)

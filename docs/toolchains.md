@@ -72,7 +72,7 @@ clangup(
 ## Register a toolchain from a registry
 
 The root maps `toolchains` to a project directory, for example
-`buck/toolchains`. Keep the resolver, registry and Prelude definitions from
+`buck/toolchains`. Keep the resolver and Prelude definitions from
 the [bootstrap example](../README.md#add-buckmod-to-a-project). Leave the
 `toolchains` mapping row to the resolver. For an installed compiler the
 root declaration can be as small as the following example.
@@ -201,7 +201,7 @@ manifest = module(
 )
 ```
 
-Use pins present in the selected registry snapshot. Keep the workspace's
+Import the exact releases needed by the selected SDKs. Keep the workspace's
 local `TARGETS` empty and set the compiler family to Clang. The lock
 contains one host compiler, matching runtime sources and an ordered
 profile list. Multiple profiles can share a download. The extension
@@ -229,8 +229,13 @@ profiles or selecting `-m build_runtime` leaves the lock unchanged.
 
 For another toolchain, supply `toolchain(name, version, implementation = fn,
 inputs = data, revision = "1")`. The root loads the callback before BXL runs.
-It receives `ctx.role`, `ctx.inputs` and `ctx.catalog`, indexed by
-`component@version-release` and target. Return a diagnostic string or a
+It receives `ctx.role`, `ctx.inputs` and a lookup function.
+`ctx.release("clang@23.1.8-1")` returns that release's target map.
+A missing release fails resolution. A missing target within a known
+release can select a source build. The lock retains each queried release
+with its complete target set, including releases consulted only to decide
+the strategy. When the registration supplies `releases` directly, that
+file remains a project input and the digest covers the queried entries. Return a diagnostic string or a
 struct with `artifacts` mapping local keys to `(release, target)` pairs,
 `profiles` mapping profile names to JSON values and `options` holding
 constructor arguments. The implementation interprets its own section.
@@ -270,7 +275,7 @@ when an action first needs them.
 | Input | Standalone workspace | Same tree used as a dependency |
 | --- | --- | --- |
 | `MODULE.bzl`, lock and overrides | Root BXL resolves and checks them | The producer lock or registry record supplies public edges |
-| `buckmod`, `registry` | Resolver and optional index | No platform import or ordinary alias |
+| `buckmod` | Resolver | No platform import or ordinary alias |
 | Prelude and `toolchains` | Root configuration and registered tools | Explicit platform bindings to the consumer's cells |
 | `rules_cpp_toolchain` | One registration for the C++ role | Uses the consumer's toolchain labels |
 | `rules_cppm` | Ordinary rule dependency | Declare it for each cell that loads it |

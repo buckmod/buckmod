@@ -43,6 +43,21 @@ class SDK(test_registry.Workspace):
             / self.buck("build", label, "--show-full-simple-output", "-m", mode).strip()
         )
 
+    def test_replay_sdk(self):
+        lock = self.cfg / "modules.lock"
+        expected = lock.read_bytes()
+        public, private = expected.splitlines()[1:3]
+        self.assertNotIn(b"libcxx@", public)
+        self.assertIn(b"libcxx@23.1.8-1", private)
+        self.assertNotIn(b"/snapshots/", expected)
+        self.assertNotIn(b"external_cell_registry", expected)
+        self.assertFalse((self.cfg / "registry").exists())
+        shutil.rmtree(self.dist / "snapshots")
+        (self.dist / "latest.json").unlink()
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        self.assertEqual(lock.read_bytes(), expected)
+
     def test_profiles(self):
         selected = self.resolve()
         profiles = dict(selected["profiles"])
@@ -95,7 +110,7 @@ class SDK(test_registry.Workspace):
         file = self.project / "MODULE.bzl"
         original = file.read_text()
         for old, new, msg in [
-            ("libcxx@23.1.8-1", "libcxx@22.1.8-1", "matching runtime sources"),
+            ("libcxx@23.1.8-1", "libcxx@22.1.8-1", "Missing SDK release"),
             ("el8@2026.12.1-1", "el7@2026.12.1-1", "matching sysroot"),
         ]:
             file.write_text(original.replace(old, new))

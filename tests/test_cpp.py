@@ -44,7 +44,7 @@ class CppWorkspace(Workspace):
     def project(
         self, resolver, index, name, compiler, deps, dev_deps, release=None, source=None
     ):
-        config = self.config(resolver, index, name + "-index")
+        config = self.config(resolver, index)
         config += "[command_groups]\ncpp = cpp_devtools//commands.bxl:commands\n"
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
@@ -97,7 +97,7 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             path.write_text(text)
         if source:
             self.buck("cpp", "compdb", "--help", error="unrecognized subcommand")
-        self.run_mod("resolve")
+        self.run_mod("resolve", "--records", "records.json")
         self.run_mod("check")
         files[".buckconfig.d/modules.lock"] = (
             self.root / ".buckconfig.d/modules.lock"

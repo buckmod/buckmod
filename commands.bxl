@@ -29,6 +29,12 @@ def _command(command):
         if request.get("version") != 1:
             fail("Buckmod requires workspace commands v1")
         args = request["argv"]
+        extra = {}
+        if command == "resolve" and len(args) == 2 and args[0] == "--records":
+            if any([part in ["", ".", ".."] for part in args[1].split("/")]):
+                fail("Expected a project-relative --records path")
+            extra = json.decode(ctx.fs.read_text("root//" + args[1]))
+            args = []
         if command == "explain":
             if len(args) == 2 and args[0] == "--name":
                 args = args[1:]
@@ -40,21 +46,23 @@ def _command(command):
         if problem:
             fail(problem)
         cells = ctx.audit().cell()
+        explicit = [tc.releases for tc in manifest.toolchains if tc.releases != None]
+        digest = sha256(json.encode([manifest.digest, extra, explicit])) if extra or explicit else manifest.digest
         bindings = mounts(manifest)
         if bindings and "digest" not in request:
             ctx.output.print("BUCK2_PREPARE_V1")
             ctx.output.print_json({
-                "digest": manifest.digest,
-                "imports": ["root"] + (["registry"] if "registry" in cells else []),
+                "digest": digest,
+                "imports": ["root"],
                 "cells": _bindings(ctx, cells, bindings),
             })
             return
-        if request.get("digest", manifest.digest) != manifest.digest:
+        if request.get("digest", digest) != digest:
             fail("Root inputs changed during preparation. Retry the command.")
         records = inputs()
         for alias, (name, pin) in bindings.items():
             consume(records, name, pin, ctx.fs.read_text(alias + "//.buckconfig.d/modules.lock"))
-        run(ctx, command, {"config": _ACTIVE, "cells": cells}, records, args[0] if args else "", native = True)
+        run(ctx, command, {"config": _ACTIVE, "cells": cells}, records, args[0] if args else "", native = True, extra = extra)
 
     return bxl_main(impl = impl, cli_args = {"request": cli_args.json()})
 

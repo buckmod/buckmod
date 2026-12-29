@@ -3,7 +3,7 @@
 Buckmod assigns one version and one canonical cell to each package identity. A root
 project can combine registry records and source modules. A registry record
 supplies published dependency edges. A source override supplies a
-`MODULE.bzl` that describes those edges. The root selects the sources,
+producer lock that describes those edges. The root selects the sources,
 build rules and toolchains for the entire graph.
 
 ## Package identity and local names
@@ -76,8 +76,8 @@ manifest = module(
   caller imports. `rename` maps a direct or imported name to its local alias.
   The example declares `codec` and refers to its targets as `wire//...`.
 * `bootstrap` selects the infrastructure visible in the root. It defaults to
-  `["buckmod", "prelude", "toolchains"]`. The resolver's own example uses
-  `registry` in place of `buckmod` because the example hosts the resolver.
+  `["buckmod", "prelude", "toolchains"]`. The resolver example uses
+  `["prelude", "toolchains"]` because the root hosts Buckmod itself.
 
 A Git library's public lock record determines its direct dependencies and
 `platform` imports. In a C++ starter, [declare both platform cells](toolchains.md#share-a-library-through-git)
@@ -111,7 +111,7 @@ A Git record supplies
 `git` and `commit`. Use HTTPS, SSH or an absolute local file URL and
 a lowercase 40- or 64-digit hexadecimal commit ID. For 64 digits Buckmod
 sets the Git object format to SHA-256. Keep credentials out of URLs.
-Only use trusted registry snapshots and build rules.
+Only import release records and build rules from trusted sources.
 
 Local aliases and unqualified source names follow Buck2 cell naming rules. Use ASCII letters, digits and
 underscores, with dots and hyphens allowed after the first character.
@@ -204,16 +204,48 @@ Two paths through a diamond share a configured target when they reach the
 same label and configuration. The same source can be compiled more than
 once for different target platforms or build variants.
 
+## Replaying exact records
+
+A fresh checkout reuses the lock, the root declaration and direct source
+locks. Registry discovery happens only when someone imports records.
+For example, after declaring `"codec": "acme/codec@1"`, supply a JSON file
+whose keys are exact identities.
+
+```json
+{
+  "acme/codec@1": {
+    "url": "https://example.org/codec.tar.gz",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+```
+
+Run `./buck2 mod resolve --records records.json` from the project root.
+The path is project-relative. Include transitive records, extension outputs
+and complete SDK releases needed by the new graph. The resolver merges
+these inputs with locked and inherited records. Contradictory records for
+the same identity abort resolution. Releasing an unrelated package leaves
+the project lock unchanged. Removing the final use of a record prunes it.
+Adding that dependency back may require another explicit import.
+
+The [HTTP import client](workspaces.md#select-a-registry) can prepare this
+input automatically. A normal `mod resolve` replays the stored selection.
+A missing release produces a diagnostic. The project needs no registry
+cell, latest pointer or local registry cache. Git and archive cells may
+still require downloads. Review the source and digest of imported records.
+The lock check verifies consistency. Authentication of new release metadata
+belongs to the import and publication process.
+
 ## Lock verification
 
 Run `./buck2 mod check` to check the root workspace.
-Buckmod evaluates the manifest, registry and extension functions to derive
+Buckmod evaluates the manifest, exact records and extension functions to derive
 the same settings as `:resolve`. It checks the following views of that selection.
 
 | View | What the check catches |
 | --- | --- |
 | Effective configuration | Missing or changed versions, mappings, strict mode, source pins, toolchain roles, artifacts and ordered SDK profiles. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
-| Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cells `buckmod` and `registry` can use this layout. Keep independent project cells outside it. |
+| Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cell `buckmod` can use this layout. Keep independent project cells outside it. |
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
 
 [Command groups](../README.md#workspace-commands) follow the root cell mapping.
@@ -227,7 +259,7 @@ can change a local helper without changing its public requirements. Regenerate
 the producer lock first so a consumer sees any resulting dependency changes.
 
 The `inputs` field summarizes root declarations, extension versions,
-toolchain revisions and arguments, the resolver pin and any consumed registry pin, and source
+toolchain revisions and arguments, the resolver pin, exact release metadata and source
 overrides. It includes the public records read from source trees, even
 when a root override masks a changed version request. Editing ordinary
 files in a local tree leaves the lock valid. Buck2 tracks those files
@@ -287,7 +319,7 @@ ordinary external cell mechanism. The same BXL entry then reads the
 producer locks with `ctx.fs.read_text`. It checks the root digest again
 and returns the result. A graph with no source pins completes in one call.
 
-Format 4 places a `# buckmod.package` JSON record on the second line of
+Format 5 retains a `# buckmod.package` JSON record on the second line of
 the native configuration file. Its `public` field preserves the original
 requirements, `sources` carries portable transitive pins and their public
 edges, and `registry` carries reachable exact versions. Each source branch
@@ -296,12 +328,12 @@ identity and pin. Two branches may request different revisions of one
 library. The consuming root resolves that conflict with an override.
 A contradictory description of the same pin fails before replacement.
 
-Root development tools, compiler registrations and local substitutions
-stay in the producer's private settings. A source-only consumer can use
-the embedded registry records. An explicit snapshot controls version
-selection when configured. Supply a root pin or a catalog for any exact
-version missing from the public record. Generated configuration and
-build files remain separate trust boundaries. Review sources before building.
+The third line, `# buckmod.records`, stores additional inputs for replay
+at this root. These include development dependencies, extension outputs,
+private selections and SDK release metadata. Public records are reused
+from the second line. Consumers read only the public projection of a
+producer lock. Root-only records are still readable by anyone with the
+source tree, so keep credentials out of both sections.
 
 With [workspace commands](../README.md#workspace-commands), the client
 runs these requests over one connection under a single build ID. It
@@ -337,7 +369,4 @@ with only the declared dependencies. Starlark resolves top-level imports
 even when a later function would skip the call.
 
 When a local path already belongs to a managed cell, the client reuses
-that cell for the read. Empty graphs and graphs
-fully supplied by sources and explicit SDK records skip the registry.
-Selecting a registry version or requesting its artifact catalog includes
-the snapshot pin in the lock.
+that cell for the read.

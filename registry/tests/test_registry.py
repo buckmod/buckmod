@@ -14,8 +14,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from registry.protocol import ROOT, config, load, snapshot_key
+from registry.protocol import ROOT, load, snapshot_key
 from registry.publish import checkout, publish
+from tools.bootstrap import bootstrap
 
 DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT / "registry/tests/fixtures")).resolve()
 EXAMPLES = ROOT / "examples/registry"
@@ -99,7 +100,7 @@ class Workspace(unittest.TestCase):
         git("commit", "--no-gpg-sign", "-qm", "Initial resolver")
         return git
 
-    def pin_resolver(self, project, *, registry=False):
+    def pin_resolver(self, project):
         if not self.repo.exists():
             self.init_resolver()
         cfg = project / ".buckconfig.d"
@@ -107,17 +108,17 @@ class Workspace(unittest.TestCase):
         revision = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True
         ).strip()
-        mapping = "root,registry" if registry else "root"
         (cfg / "buckmod").write_text(
             "[external_cells]\nbuckmod = git\n\n"
-            f"[cell_mappings]\nbuckmod = {mapping}\n\n"
+            "[cell_mappings]\nbuckmod = root\n\n"
             "[external_cell_buckmod]\n"
             f"git_origin = {self.repo.as_uri()}\ncommit_hash = {revision}\n"
         )
 
     def install(self, cfg, release):
-        self.pin_resolver(cfg.parent, registry=True)
-        (cfg / "registry").write_text(config(self.origin, release["sha256"]))
+        self.pin_resolver(cfg.parent)
+        bootstrap(cfg.parent, self.origin, release["sha256"])
+        self.assertFalse((cfg / "registry").exists())
 
     def publish(self, root=DATA):
         return publish(root, self.sources, self.dist, self.origin)
@@ -402,7 +403,6 @@ class Registry(Workspace):
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         cfg.mkdir()
-        self.install(cfg, pins)
         module = self.project / "MODULE.bzl"
         module.write_text(
             module.read_text()
@@ -411,6 +411,7 @@ class Registry(Workspace):
         )
         app = self.project / "app/BUCK"
         app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
+        self.install(cfg, pins)
         lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
         self.assertNotIn("cpp_devtools", lock)
         (cfg / "modules.lock").write_text(lock)
@@ -433,12 +434,12 @@ class Registry(Workspace):
             shutil.copyfile(EXAMPLES / "clangup.bzl", self.project / "MODULE.bzl")
         configs = self.project / ".buckconfig.d"
         configs.mkdir()
-        self.install(configs, pins)
+        self.pin_resolver(self.project)
         self.addCleanup(self.buck, "kill")
         self.assertIn("resolve", self.buck("mod", "--help"))
         self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
         self.assertEqual(requests, [])
-        self.buck("mod", "resolve")
+        self.install(configs, pins)
         self.assertRegex(self.buck("--help"), r"(?m)^  cpp\s")
         lock = (configs / "modules.lock").read_text()
         self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)

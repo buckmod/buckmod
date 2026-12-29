@@ -1,22 +1,25 @@
-"""Attach a registry or update a pin in an existing Buckmod workspace."""
+"""Import release records or update the resolver of an existing workspace."""
 
 import argparse
-import configparser
 import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
-from registry.protocol import discover
+from registry.protocol import discover, encode
 
 
-def resolve(project):
-    subprocess.run(["./buck2", "mod", "resolve"], cwd=project, check=True)
-    subprocess.run(["./buck2", "mod", "check"], cwd=project, check=True)
+def resolve(project, *args):
+    launcher = (
+        "./buck2" if (project / "buck2").is_file() else os.getenv("BUCK2", "buck2")
+    )
+    subprocess.run([launcher, "mod", "resolve", *args], cwd=project, check=True)
+    subprocess.run([launcher, "mod", "check"], cwd=project, check=True)
 
 
-def refresh(project, changes):
+def refresh(project, changes, records=None):
+    project = project.resolve()
     directory = project / ".buckconfig.d"
     with tempfile.TemporaryDirectory(dir=project) as tmp:
         candidate = Path(tmp) / "fragment"
@@ -36,7 +39,11 @@ def refresh(project, changes):
             # Buck2 reads the cell table before it starts the resolver.
             for path, data in changes.items():
                 replace(path, data)
-            resolve(project)
+            if records is None:
+                resolve(project)
+            else:
+                candidate.write_bytes(encode(records))
+                resolve(project, "--records", str(candidate.relative_to(project)))
         except BaseException:
             for path, data in previous.items():
                 if data is None:
@@ -44,13 +51,6 @@ def refresh(project, changes):
                 else:
                     replace(path, data)
             raise
-
-
-def read_config(path):
-    config = configparser.ConfigParser(interpolation=None)
-    config.optionxform = str
-    config.read_string(path.read_text())
-    return config
 
 
 def edit_pin(path, section, key, value):
@@ -69,7 +69,6 @@ def edit_pin(path, section, key, value):
 def bootstrap(project, base=None, snapshot=None, *, resolver_commit=None):
     cfg = project / ".buckconfig.d"
     resolver = cfg / "buckmod"
-    registry = cfg / "registry"
     if not (project / "MODULE.bzl").is_file() or not resolver.is_file():
         raise ValueError("expected an existing workspace with a Buckmod resolver pin")
     if resolver_commit is not None:
@@ -84,38 +83,25 @@ def bootstrap(project, base=None, snapshot=None, *, resolver_commit=None):
         return None
 
     if base is None:
-        if not registry.is_file():
-            raise ValueError("supply --registry URL to attach a registry")
-        base = read_config(registry)["buckmod"]["registry"]
-    digest, settings = discover(base, snapshot)
-    changes = {registry: settings}
-    mapping = read_config(resolver)["cell_mappings"]["buckmod"]
-    if "registry" not in map(str.strip, mapping.split(",")):
-        changes[resolver] = edit_pin(
-            resolver, "cell_mappings", "buckmod", mapping + ",registry"
-        )
-    refresh(project, changes)
+        raise ValueError("supply --registry URL to import exact records")
+    digest, records = discover(base, snapshot)
+    refresh(project, {}, records)
     return digest
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
-    parser.add_argument("--registry", help="attach or change the registry base URL")
+    parser.add_argument("--registry", help="import records from a trusted registry URL")
     parser.add_argument(
         "--snapshot", help="select a SHA-256 digest instead of latest.json"
     )
     parser.add_argument(
         "--resolver-commit", help="update only the resolver to a full Git commit"
     )
-    parser.add_argument(
-        "--update", action="store_true", help="refresh the saved registry"
-    )
     args = parser.parse_args()
-    if args.update and (args.registry or args.snapshot or args.resolver_commit):
-        parser.error("use --update alone to refresh the saved registry")
-    if not any((args.update, args.registry, args.snapshot, args.resolver_commit)):
-        parser.error("select --registry, --snapshot, --resolver-commit or --update")
+    if not (args.registry or args.resolver_commit):
+        parser.error("select --registry or --resolver-commit")
     try:
         digest = bootstrap(
             args.project,
@@ -127,7 +113,6 @@ if __name__ == "__main__":
         OSError,
         ValueError,
         KeyError,
-        configparser.Error,
         subprocess.CalledProcessError,
     ) as exc:
         parser.error(str(exc))

@@ -49,7 +49,7 @@ show = bxl_main(impl = _run, cli_args = {"text": cli_args.string()})
         compiler = 'toolchains=[toolchain("compiler", "1")], '
         for i, fields in enumerate([tools + compiler, compiler, "", tools + compiler]):
             manifest.write_text(base + fields + ")\n")
-            self.run_mod("resolve")
+            self.run_mod("resolve", "--records", "records.json")
             self.run_mod("check")
             text = self.buck("--help")
             self.assertNotIn("foreign", text)

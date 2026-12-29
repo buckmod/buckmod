@@ -5,7 +5,6 @@ import argparse
 import graphlib
 import hashlib
 import io
-import json
 import os
 import re
 import subprocess
@@ -24,7 +23,7 @@ from registry.protocol import (
     snapshot_digest,
     snapshot_key,
     token,
-    unique,
+    unpack_index,
 )
 
 
@@ -163,8 +162,7 @@ def history_for(output):
     data = (output / snapshot_key(digest)).read_bytes()
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("corrupt previous snapshot")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        return json.load(archive.extractfile("index.json"), object_pairs_hook=unique)
+    return unpack_index(data)
 
 
 def publish(root, sources, output, base_url):

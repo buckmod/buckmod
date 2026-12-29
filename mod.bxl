@@ -1,4 +1,4 @@
-"""Direct BXL entry points for workspaces with a registry and no source bindings."""
+"""Direct BXL entry points for workspaces with no direct source bindings."""
 
 load("//internal:closure.bzl", "inputs")
 load("//internal:commands.bxl", "run")

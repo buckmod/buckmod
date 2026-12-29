@@ -1,20 +1,17 @@
 """Render the same graph for registry, source and mixed workspaces."""
 
-load("//internal:closure.bzl", "lookup", "package")
+load("//internal:closure.bzl", "lookup", "metadata", "replay")
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:identity.bzl", "cell", "edges")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
 
-_OWNER = read_root_config("buckmod", "owner", "")
 _SELF_ALIAS = read_root_config("cell_aliases", manifest.name) == "root"
 _LOCK = "root//.buckconfig.d/modules.lock"
 _REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
 
-def _check(ctx, config, state):
-    if not ctx.fs.exists(_LOCK):
-        fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
-    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root()) or file_mismatch(render(config) + "\n", ctx.fs.read_text(_LOCK))
+def _check(ctx, config, state, existing):
+    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root()) or file_mismatch(render(config) + "\n", existing)
     if error:
         fail(error + ". " + _REPAIR)
     ctx.output.print("Module lock matches the selected graph")
@@ -54,28 +51,23 @@ def _explain(ctx, graph, name):
     for owner, version in node.requests:
         ctx.output.print("{} requires {}@{}".format(owner, name, pin_label(version)))
 
-def run(ctx, command, state, records, name = "", native = False):
-    def catalog():
-        if "registry" in state["cells"]:
-            index = json.decode(ctx.fs.read_text("registry//index.json"))
-            if _OWNER:
-                # Resolve a producer's short version requests in its publication namespace.
-                prefix = _OWNER + "/"
-                index = {k[len(prefix):]: v for k, v in index.items() if k.startswith(prefix)} | index
-            return index
-        return records.snapshot
+def run(ctx, command, state, records, name = "", native = False, extra = {}):
+    existing = ctx.fs.read_text(_LOCK) if ctx.fs.exists(_LOCK) else ""
+    if command == "check" and not existing:
+        fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
+    releases = replay(existing, records.releases, extra, manifest.owner)
 
     def source(owner, pin):
         return lookup(records, owner, pin)
 
-    graph = _resolve(manifest, catalog, source)
+    graph = _resolve(manifest, releases, source)
     if type(graph) == "string":
         fail(graph)
     if command in ["resolve", "check"]:
-        config = sections(manifest, graph, _SELF_ALIAS)
-        config["_package"] = package(manifest, records, graph.index)
+        header = metadata(manifest, records, releases, graph.used)
+        config = sections(manifest, graph, _SELF_ALIAS, header)
         if command == "check":
-            _check(ctx, config, state)
+            _check(ctx, config, state, existing)
         else:
             if native:
                 ctx.output.print("BUCK2_LOCK_V1")

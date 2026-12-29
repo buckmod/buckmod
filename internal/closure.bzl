@@ -4,6 +4,7 @@ load(":identity.bzl", "selection")
 load(":validate.bzl", "check_deps", "check_source")
 
 _MARK = "# buckmod.package "
+_PRIVATE = "# buckmod.records "
 _SCHEMA = "buckmod.package/v1"
 
 def _portable(pin):
@@ -61,9 +62,10 @@ def _subset(versions, index):
     return {k: result[k] for k in sorted(result)}
 
 def _merge(table, key, value, name):
-    if key in table and table[key] != value:
+    if key not in table:
+        table[key] = value
+    elif table[key] != value:
         fail("Contradictory public records for " + name)
-    table[key] = value
 
 def consume(inputs, name, pin, text):
     lines = text.split("\n", 2)
@@ -89,23 +91,51 @@ def consume(inputs, name, pin, text):
         _merge(inputs.sources, _key(row["name"], row["pin"]), row, row["name"])
     _merge(inputs.sources, _key(name, pin), {"name": doc["name"], "pin": pin, "public": doc["public"]}, name)
     for key, entry in doc["registry"].items():
-        _merge(inputs.snapshot, key, entry, key)
+        _merge(inputs.releases, key, entry, key)
 
 def inputs():
-    return struct(sources = {}, snapshot = {})
+    return struct(sources = {}, releases = {})
 
 def lookup(records, name, source):
     return records.sources.get(_key(name, source))
 
-def package(m, records, catalog):
+def replay(text, inherited, extra, owner):
+    """Merge exact records. A version keeps its identity across imports."""
+    result = {}
+    lines = text.split("\n", 3)
+    rows = []
+    if len(lines) > 1 and lines[1].startswith(_MARK):
+        rows.append(json.decode(lines[1][len(_MARK):])["registry"])
+    if len(lines) > 2 and lines[2].startswith(_PRIVATE):
+        rows.append(json.decode(lines[2][len(_PRIVATE):]))
+    for entries in rows + [inherited, extra]:
+        if type(entries) != "dict":
+            fail("Expected an object of exact release records")
+        for key, entry in entries.items():
+            if type(entry) != "dict":
+                fail("Invalid release record for " + key)
+            value = entry
+            if "dev_deps" in entry:
+                value = {k: v for k, v in entry.items() if k != "dev_deps"}
+            _merge(result, key, value, key)
+            if owner and key.startswith(owner + "/"):
+                short = key[len(owner) + 1:]
+                _merge(result, short, value, short)
+    return result
+
+def metadata(m, records, releases, used):
     rows, versions = _visit(m.public, records.sources)
-    return _MARK + json.encode({
+    public = _subset(versions, releases)
+    projection = _MARK + json.encode({
         "schema": _SCHEMA,
         "name": m.name,
         "public": {k: v for k, v in m.public.items() if v},
         "sources": rows,
-        "registry": _subset(versions, catalog) if versions else {},
+        "registry": public,
     })
+    # Keep root-only inputs out of the public dependency closure.
+    private = {k: v for k, v in used.items() if k not in public}
+    return projection + "\n" + _PRIVATE + json.encode(private)
 
 def mounts(m):
     """Include original public pins that a private override masks during development."""

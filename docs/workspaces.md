@@ -74,20 +74,22 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 Use the [bootstrap client](../tools/bootstrap.py) from a Buckmod checkout
 with Python 3.11 or newer. The following examples assume the generated
-project is in `../demo`. Run this command to attach a registry.
+project is in `../demo`. For standalone libraries that omit the project
+launcher, set `BUCK2` to an absolute path to the patched client or install
+it as `buck2` on `PATH`. First add an exact version such as
+`"fmt": "acme/fmt@1"` to `deps` in `MODULE.bzl`. Then import its records.
 
 ```sh
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 ```
 
-The client verifies the snapshot digest, writes `.buckconfig.d/registry`
-and grants the resolver access to the registry cell. The initial Git
-dependencies remain pinned. Add an exact version such as `"fmt": "acme/fmt@1"`
-to the existing `deps` in `MODULE.bzl` and regenerate the lock. A private catalog
-can contain just your team's libraries. Each workspace uses one registry.
+The client verifies the downloaded index and supplies records for one
+resolution. Commit the updated declaration and lock. Buck2 needs only the
+resolver and the locked records to replay this choice. Fetching a package
+archive for the first build still requires access to its source URL.
 
 To switch a fresh starter to the official C++ packages, run these commands
-from a reviewed Buckmod checkout with [namespace support](resolution.md#package-identity-and-local-names).
+from a reviewed Buckmod checkout with [format 5 support](resolution.md#replaying-exact-records).
 The first command updates the resolver while the project still uses Git
 dependencies. The [example manifest](../examples/registry/MODULE.bzl) and
 [version list](../examples/registry/versions.json) then select the published
@@ -102,30 +104,36 @@ python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
 
 The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
-Commit both bootstrap fragments, the updated manifest, any version list
+Commit the resolver pin, the updated manifest, any version list
 and the lock.
 
 ## Update a project
 
-From a Buckmod checkout, refresh the saved registry, change its URL,
-select a specific snapshot or change the resolver commit. Each command
-operates on an existing workspace.
+After editing `MODULE.bzl`, run `./buck2 mod resolve` and `./buck2 mod check`.
+When an exact release is missing, import it from the trusted endpoint.
+Supply the URL for each import. Updating the resolver is a separate operation.
 
 ```sh
-python3 -m tools.bootstrap ../demo --update
-python3 -m tools.bootstrap ../demo --registry "$OTHER_URL"
-python3 -m tools.bootstrap ../demo --snapshot "$SHA256"
+python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 python3 -m tools.bootstrap ../demo --resolver-commit "$COMMIT"
 ```
 
-An explicit snapshot bypasses `latest.json`. Use `--registry URL` with
-`--snapshot SHA256` to pin the first snapshot. A resolver update uses a
-full commit from the configured Git origin and keeps the registry pin.
-The client resolves dependencies and verifies
-the lock. It restores changed fragments on failure. Keep builds idle
-during an update and review the resulting diff.
+For an audited import, the HTTP client also accepts `--snapshot SHA256`
+alongside the URL. The digest identifies the download only. The client
+restores the previous lock and any edited pin if verification fails.
+Keep builds idle during an update and review the resulting diff.
 
-## Build a snapshot project
+### Upgrade an existing registry workspace
+
+Use a resolver commit with format 5 support. Remove the generated
+`.buckconfig.d/registry` fragment and change `buckmod = root,registry`
+to `buckmod = root` in `.buckconfig.d/buckmod`. Set the new resolver
+commit in that same file. Remove any explicit `registry` bootstrap import
+from the manifest. If the old lock still names that cell in a mapping,
+move the lock outside `.buckconfig.d` before invoking Buck2. Reimport the
+records using the command above. Review and commit the changes together.
+
+## Build a locked project
 
 Install DotSlash, Python and a local Clang toolchain with libc++, LLD,
 clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
@@ -145,14 +153,14 @@ cd ../demo
 ./buck2 run //app:app -m release
 ```
 
-Commit the bootstrap pins and lock. A fresh checkout can build directly
+Commit the resolver pin and lock. A fresh checkout can build directly
 from the lock. Run `./buck2 mod check` in CI to catch stale settings.
 Buckmod reads the lock as a tracked file before loading build targets.
 After changing the manifest or bootstrap pins, regenerate the lock
 with the commands above. Use a shared base URL for other machines.
 
 On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
-over `../demo/MODULE.bzl`, keep the example `versions.json` and resolve again to use a pinned Clang
+over `../demo/MODULE.bzl`, keep the example `versions.json` and repeat the import to use a pinned Clang
 from R2. The example still uses host libraries. With the original
 host registration, setting `[rules_cppm] compiler = gcc` in
 `.buckconfig.local` selects the installed GCC toolchain.
@@ -161,17 +169,18 @@ host registration, setting `[rules_cppm] compiler = gcc` in
 
 Git workspaces can supply [explicit clangup release records](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources)
 and keep their Git rule pins. The examples in this section use the
-registry snapshot for both package versions and SDK metadata.
+registry client to import both package versions and SDK metadata.
 
 On a Linux x86-64 glibc host, install the [SDK declaration](../examples/registry/linux-sdk.bzl)
 in the local example. It pairs the Clang 23.1.8 compiler with target
 libc++ binaries, matching sources and five sysroots. Resolve once and
 select a profile on each build. Run these commands from the Buckmod
-checkout while the local snapshot is served.
+checkout with a registry serving the requested releases.
 
 ```sh
 cp examples/registry/versions.json ../demo/
 cp examples/registry/linux-sdk.bzl ../demo/MODULE.bzl
+python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 cd ../demo
 ./buck2 mod resolve
 ./buck2 mod check

@@ -1,5 +1,7 @@
 """Exercise file and effective-configuration checks on the same Buck2 daemon."""
 
+import json
+
 from test_http import Workspace
 
 
@@ -140,10 +142,67 @@ class LockTest(Workspace):
         version.write_text('version = "1"\n')
         original = self.resolve()
         version.write_text('version = "2"\n')
-        self.check(error="[buckmod_versions] adapter")
-        self.check(
-            "-c", "buckmod_versions.adapter=2", error="differs from :resolve at line"
+        self.check(error="requires adapter@2")
+        self.assertNotIn("adapter@2", original)
+        updated = self.resolve()
+        self.assertIn("adapter@2", updated)
+        self.assertNotIn("adapter@1", updated)
+        self.check()
+
+    def test_import_and_replay(self):
+        release = {"url": "https://example.org/library.tar", "sha256": "a" * 64}
+        self.project(
+            'manifest = module("app", deps={"api":"org/api@1"}, dev_deps={"tool":"1"})\n',
+            {"org/api@1": release, "tool@1": dict(release, dev_only=True)},
         )
-        self.assertEqual(
-            self.resolve(), original.replace("adapter = 1\n", "adapter = 2\n")
+        original = self.resolve()
+        self.assertIn("format = 5", original)
+        public, private = original.splitlines()[1:3]
+        self.assertIn("org/api@1", public)
+        self.assertNotIn("tool@1", public)
+        self.assertIn("tool@1", private)
+        self.assertNotIn("org/api@1", private)
+        records = self.root / "records.json"
+        records.write_text(json.dumps({"extra@1": release}))
+        self.assertEqual(self.resolve(), original)
+        records.write_text(json.dumps({"org/api@1": dict(release, sha256="b" * 64)}))
+        self.run_mod("resolve", "--records", "records.json", error="Contradictory")
+        self.run_mod(
+            "resolve", "--records", "../records.json", error="project-relative"
         )
+        self.assertEqual(self.lock.read_text(), original)
+        records.unlink()
+        self.run_mod("resolve")
+        self.check()
+        self.assertEqual(self.lock.read_text(), original)
+        self.lock.write_text(original.replace(private, "# buckmod.records {}"))
+        self.check(error="requires tool@1")
+        self.lock.write_text(original.replace('"dev_only":true', '"dev_only":false'))
+        self.check(error="[buckmod] inputs")
+
+    def test_diamond_update(self):
+        def pair(version):
+            return {
+                f"{k}@{version}": {"deps": {"common": version}}
+                for k in ("left", "right")
+            } | {f"common@{version}": {}}
+
+        self.project(
+            'manifest = module("app", deps={"left":"1", "right":"1"}, '
+            'local_paths={"left":"l", "right":"r", "common":"c"})\n',
+            pair("1"),
+        )
+        original = self.resolve()
+        (self.root / "records.json").write_text(json.dumps(pair("2")))
+        self.manifest.write_text(
+            self.manifest.read_text().replace('"left":"1"', '"left":"2"')
+        )
+        self.run_mod("resolve", "--records", "records.json", error="Version conflict")
+        self.assertEqual(self.lock.read_text(), original)
+        self.manifest.write_text(
+            self.manifest.read_text().replace('"right":"1"', '"right":"2"')
+        )
+        updated = self.resolve()
+        self.assertNotIn("common@1", updated)
+        self.assertIn("common@2", updated)
+        self.run_mod("check")

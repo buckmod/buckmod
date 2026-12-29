@@ -3,7 +3,7 @@ load("//examples:testing.bzl", "testing")
 
 manifest = module(
     name = "sample",
-    bootstrap = ["prelude", "toolchains", "registry"],
+    bootstrap = ["prelude", "toolchains"],
     deps = {"left": "1", "right": "1"},
     extensions = {"testing": extension(version = "1", implementation = testing)},
     local_paths = {

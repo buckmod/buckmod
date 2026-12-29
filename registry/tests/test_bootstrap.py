@@ -1,4 +1,4 @@
-"""Attach snapshots, update pins and rebuild an independent workspace."""
+"""Import exact releases, update pins and rebuild an independent workspace."""
 
 import configparser
 import json
@@ -23,7 +23,7 @@ class Bootstrap(test_registry.Workspace):
                 ["./buck2", "kill"], cwd=project, capture_output=True, check=False
             )
 
-    def snapshot_workspace(self, project):
+    def registry_workspace(self, project):
         self.copy_project(project)
         self.pin_resolver(project)
         return bootstrap(project, self.origin)
@@ -146,7 +146,7 @@ class Bootstrap(test_registry.Workspace):
         index = self.index(self.publish())
         snapshot = self.work / "snapshot"
         git = self.work / "git"
-        self.snapshot_workspace(snapshot)
+        self.registry_workspace(snapshot)
         self.addCleanup(
             subprocess.run, ["./buck2", "kill"], cwd=snapshot, capture_output=True
         )
@@ -195,13 +195,13 @@ class Bootstrap(test_registry.Workspace):
         pin.write_text(extra + original)
         revision = "a" * 40
         with (
-            patch("tools.bootstrap.discover", return_value=("b" * 64, b"registry")),
+            patch("tools.bootstrap.discover", return_value=("b" * 64, {})),
             patch("tools.bootstrap.resolve"),
         ):
             bootstrap(project, self.origin)
             self.assertEqual(
                 pin.read_text(),
-                extra + original.replace("buckmod = root", "buckmod = root,registry"),
+                extra + original,
             )
             bootstrap(project, resolver_commit=revision)
             self.assertTrue(pin.read_text().startswith(extra))
@@ -221,7 +221,7 @@ class Bootstrap(test_registry.Workspace):
         with self.assertRaisesRegex(ValueError, "full Git commit"):
             bootstrap(project, resolver_commit="main")
         with (
-            patch("tools.bootstrap.discover", return_value=("a" * 64, b"candidate")),
+            patch("tools.bootstrap.discover", return_value=("a" * 64, {})),
             patch("tools.bootstrap.resolve", side_effect=RuntimeError("failed")),
             self.assertRaisesRegex(RuntimeError, "failed"),
         ):
@@ -234,7 +234,7 @@ class Bootstrap(test_registry.Workspace):
         self.publish()
         self.project = self.work / "project"
         self.addCleanup(self.buck, "kill")
-        self.snapshot_workspace(self.project)
+        self.registry_workspace(self.project)
         lib = self.project / "lib"
         lib.mkdir()
         (lib / "MODULE.bzl").write_text(
@@ -272,12 +272,12 @@ class Bootstrap(test_registry.Workspace):
         self.publish()
         self.project = self.work / "project"
         self.addCleanup(self.buck, "kill")
-        digest = self.snapshot_workspace(self.project)
+        digest = self.registry_workspace(self.project)
         cfg = self.project / ".buckconfig.d"
         resolver = (cfg / "buckmod").read_bytes()
         snapshot = self.dist / "snapshots" / (digest + ".tar.gz")
         requests.clear()
-        self.assertEqual(bootstrap(self.project, snapshot=digest), digest)
+        self.assertEqual(bootstrap(self.project, self.origin, snapshot=digest), digest)
         self.assertNotIn("/latest.json", requests)
         original_snapshot = snapshot.read_bytes()
         snapshot.write_bytes(b"damaged")
@@ -304,6 +304,8 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         self.publish(candidate)
+        self.assertNotEqual(bootstrap(self.project, self.origin), digest)
+        self.assertEqual(lock.read_bytes(), before)
         module = self.project / "MODULE.bzl"
         original = module.read_text()
         module.write_text(
@@ -314,9 +316,9 @@ class Bootstrap(test_registry.Workspace):
         with self.assertRaises(subprocess.CalledProcessError):
             bootstrap(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
-        # A conflicting configuration must roll back both the registry and lock.
+        # A conflicting configuration must roll back the lock.
         cfg = lock.parent
-        settings = (cfg / "registry").read_bytes()
+        self.assertFalse((cfg / "registry").exists())
         local = self.project / ".buckconfig.local"
         local.write_text("[buckmod]\ninputs = stale\n")
         module.write_text(
@@ -328,13 +330,13 @@ class Bootstrap(test_registry.Workspace):
             bootstrap(self.project, self.origin)
         local.unlink()
         self.assertEqual(lock.read_bytes(), before)
-        self.assertEqual((cfg / "registry").read_bytes(), settings)
+        self.assertFalse((cfg / "registry").exists())
         module.write_text(
             original.replace(
                 'deps = {"rules_cppm"', 'deps = {"demo_lib":"1", "rules_cppm"'
             )
         )
-        self.assertNotEqual(bootstrap(self.project), digest)
+        self.assertNotEqual(bootstrap(self.project, self.origin), digest)
         self.assertEqual((cfg / "buckmod").read_bytes(), resolver)
         self.assertIn(b"demo_lib", lock.read_bytes())
         self.assertIn("project edit", owned.read_text())
@@ -345,15 +347,22 @@ class Bootstrap(test_registry.Workspace):
         )
         self.project = checkout
         requests.clear()
+        self.buck("mod", "check")
+        self.buck("mod", "resolve")
+        self.assertEqual(
+            (checkout / ".buckconfig.d/modules.lock").read_bytes(), lock.read_bytes()
+        )
         self.buck("run", "//app:app")
-        self.assertNotIn("/latest.json", requests)
+        self.assertFalse(
+            any(p.startswith(("/latest.json", "/snapshots/")) for p in requests)
+        )
 
     def test_resolver_updates_are_independent(self):
         _, requests = self.serve()
         self.publish()
         git = self.init_resolver()
         self.project = self.work / "demo"
-        self.snapshot_workspace(self.project)
+        self.registry_workspace(self.project)
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         before = {p.name: p.read_bytes() for p in cfg.iterdir()}
@@ -364,7 +373,7 @@ class Bootstrap(test_registry.Workspace):
         self.assertNotIn("/latest.json", requests)
         self.assertIn(revision.encode(), (cfg / "buckmod").read_bytes())
         self.assertNotEqual((cfg / "modules.lock").read_bytes(), before["modules.lock"])
-        self.assertEqual((cfg / "registry").read_bytes(), before["registry"])
+        self.assertFalse((cfg / "registry").exists())
         self.buck("mod", "check")
         with self.assertRaisesRegex(ValueError, "separately"):
             bootstrap(self.project, self.origin, resolver_commit=revision)

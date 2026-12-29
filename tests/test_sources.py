@@ -43,13 +43,6 @@ class Sources(Workspace):
         self.manifest = self.root / "MODULE.bzl"
         (self.root / "BUCK").touch()
         config = self.config(self.resolver(), registry or {})
-        if registry is None:
-            config = config.partition("[external_cell_registry]")[0]
-            config = (
-                config.replace("registry = registry\n", "")
-                .replace("registry = archive\n", "")
-                .replace("root,registry", "root")
-            )
         (self.root / ".buckconfig").write_text(config)
 
     def declare(self, deps, overrides, **fields):
@@ -86,25 +79,17 @@ class Sources(Workspace):
         self.run_mod("resolve")
         self.assertNotIn("new = two", self.lock.read_text())
 
-    def test_registry_pin_is_lazy(self):
-        self.project({})
-        cfg = self.root / ".buckconfig"
-        (self.root / "lib").mkdir()
-        local(self.root / "lib", "lib")
-        for deps in [{}, {"lib": {"path": "lib"}}]:
-            self.manifest.write_text(module("app", deps=deps))
-            self.run_mod("resolve")
-            old = self.lock.read_bytes()
-            cfg.write_text(
-                cfg.read_text().replace("registry.tar.gz", "new-registry.tar.gz")
-            )
-            self.run_mod("check")
-            self.run_mod("graph")
-            if deps:
-                self.run_mod("explain", "lib")
-            self.run_mod("resolve")
-            self.assertEqual(old, self.lock.read_bytes())
-        self.assertFalse(any("registry.tar.gz" in r for r in self.requests))
+    def test_no_ambient_records(self):
+        self.project({"x@1": {}})
+        self.manifest.write_text(
+            module("app", deps={"x": "1"}, local_paths={"x": "src"})
+        )
+        self.run_mod("resolve", error="requires x@1")
+        self.assertFalse(self.lock.exists())
+        self.run_mod("resolve", "--records", "records.json")
+        (self.root / "records.json").unlink()
+        self.run_mod("check")
+        self.run_mod("resolve")
 
     def test_local(self):
         self.project()
@@ -258,7 +243,7 @@ class Sources(Workspace):
             "leaf": self.http_pin("leaf", {LOCK: record("leaf")}),
         }
         self.declare({"api": "1"}, pins)
-        self.run_mod("resolve")
+        self.run_mod("resolve", "--records", "records.json")
         old = self.lock.read_text()
         self.assertNotIn("/api.tar.gz", self.requests)
         self.run_mod("check")

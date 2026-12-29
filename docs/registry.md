@@ -1,6 +1,6 @@
-# Registry snapshots and publication
+# Registry transport and publication
 
-A project chooses its resolver and registry independently. The resolver
+A project pins its resolver. The import client selects the registry. The resolver
 is executable Starlark selected by the project. A registry serves
 package metadata over HTTP. A private registry can publish its own
 catalog and refer to upstream archives. The
@@ -34,7 +34,7 @@ dependency against registry history before binding a name or advancing
 the snapshot. The publisher never evaluates package Starlark.
 
 Set `owner = acme` in the producer's `[buckmod]` section to resolve short
-version requests against the `acme` namespace in a pinned index.
+version requests against the `acme` namespace during import and replay.
 A bare exact dependency in a published manifest resolves relative to
 the package owner. For example, `{"fmt": "1.0.0"}` in `acme/log` publishes
 `{"fmt": "acme/fmt@1.0.0"}`. Write the full selector to use another owner.
@@ -87,8 +87,8 @@ A change to the commit, archive or public metadata requires a new version.
 
 Dispatch the workflow from `main` with `withdraw` or `restore`, an exact
 version and a reason to change discovery. Withdraw dependents first.
-The registry retains prior snapshots and their bytes. Existing workspaces
-continue to use their pinned snapshots until explicitly refreshed.
+The registry retains prior snapshots and their bytes. Existing locks retain the records they selected. A withdrawal affects discovery.
+To stop using a release, change the project declaration and regenerate the lock.
 
 ## Discovery and identity
 
@@ -99,7 +99,7 @@ query string or fragment. A static file server is sufficient.
 | Object relative to the base | Contents | Reader |
 |---|---|---|
 | `latest.json` | Current snapshot pointer | Explicit bootstrap or refresh |
-| `snapshots/<sha256>.tar.gz` | Immutable archive with one file, `index.json` | Bootstrap client and Buck2 |
+| `snapshots/<sha256>.tar.gz` | Immutable archive with one file, `index.json` | Import client |
 | `modules/<owner>/<package>/<sha256>.tar.gz` | Optional package archive | Buck2 on first use |
 | `history.json` | Reserved version records | Static publisher only |
 
@@ -120,13 +120,14 @@ the archive digest before updating the project. Review the endpoint and
 snapshot before accepting new packages. Package archives can contain
 executable build rules.
 
-The starter pins the resolver in `.buckconfig.d/buckmod`. The bootstrap client
-stores the base URL in `[buckmod] registry` and the immutable archive URL and
-digest in `[external_cell_registry]`, both in `.buckconfig.d/registry`.
-Only the bootstrap client uses the base URL for discovery. Buck2 loads
-the pinned index as `@registry//:index.json` during version resolution.
-A normal build uses the committed cell table. See
-[workspace updates](workspaces.md#update-a-project).
+The snapshot is a transfer format between the server and the import client.
+The client checks the compressed digest before reading the single regular
+`index.json` member. It limits both the download and decompressed archive
+to 64 MiB. It passes a temporary release map to `mod resolve --records`,
+checks the resulting lock and removes the file. The project stores the
+[exact records needed for replay](resolution.md#replaying-exact-records).
+Another client can supply the same map directly from a local directory or
+a per-package service. See [workspace updates](workspaces.md#update-a-project).
 
 ## Index format
 
@@ -179,7 +180,7 @@ python3 -m http.server 8137 --bind 127.0.0.1 --directory dist
 ```
 
 For an existing workspace whose resolver supports namespaced dependencies,
-select versions available in this catalog and attach the loopback server.
+select versions available in this catalog and import their records.
 
 ```sh
 python3 -m tools.bootstrap ../demo --registry http://127.0.0.1:8137

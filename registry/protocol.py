@@ -1,8 +1,12 @@
 """Content-addressed snapshots shared by registry clients and publishers."""
 
+import gzip
 import hashlib
+import io
 import json
 import re
+import tarfile
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -79,15 +83,33 @@ def snapshot_digest(record):
     return record["sha256"]
 
 
-def config(base, sha):
-    base = endpoint(base)
-    return (
-        f"[buckmod]\nregistry = {base}\n\n"
-        "[cells]\nregistry = .buckmod/registry\n\n"
-        "[external_cells]\nregistry = archive\n\n"
-        "[external_cell_registry]\n"
-        f"url = {base}/{snapshot_key(sha)}\nsha256 = {sha}\n"
-    )
+_MAX_INDEX = 64 << 20
+
+
+def unpack_index(data):
+    """Read a bounded index in memory. Never extract archive paths."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            raw = stream.read(_MAX_INDEX + 1)
+        if len(raw) > _MAX_INDEX:
+            raise ValueError("registry index exceeds 64 MiB")
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+            item = archive.next()
+            if (
+                not item
+                or item.name != "index.json"
+                or not item.isfile()
+                or item.issparse()
+                or item.size < 0
+                or item.size > _MAX_INDEX
+            ):
+                raise ValueError("expected one regular index.json")
+            index = json.load(archive.extractfile(item), object_pairs_hook=unique)
+            if archive.next() or not isinstance(index, dict):
+                raise ValueError("expected one index.json containing release records")
+            return index
+    except (EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
+        raise ValueError("invalid registry archive") from exc
 
 
 def discover(base, snapshot=None):
@@ -97,6 +119,7 @@ def discover(base, snapshot=None):
         with open_registry(base + "/latest.json", timeout=60) as response:
             snapshot = snapshot_digest(json.load(response, object_pairs_hook=unique))
     with open_registry(f"{base}/{snapshot_key(snapshot)}", timeout=60) as response:
-        if hashlib.file_digest(response, "sha256").hexdigest() != snapshot:
-            raise ValueError("snapshot digest mismatch")
-    return snapshot, config(base, snapshot).encode()
+        data = response.read(_MAX_INDEX + 1)
+    if len(data) > _MAX_INDEX or digest(data) != snapshot:
+        raise ValueError("snapshot digest mismatch")
+    return snapshot, unpack_index(data)

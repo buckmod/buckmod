@@ -49,7 +49,7 @@ Check `./buck2 mod --help` for the resolver commands. With a local client
 build, use its path in place of `./buck2` and set `BUCK2` to that absolute
 path for the Python test suite. Use the same build throughout a workspace.
 
-The sample uses a local registry and local source trees.
+The sample uses local source trees and exact records stored in the lock.
 
 ```sh
 ./buck2 build //:sample --show-output
@@ -74,10 +74,11 @@ The command line accepts canonical names, including `common`. Putting
 `common//:data` directly in the root BUCK file requires declaring it as
 a direct dependency first.
 
-Regenerate the sample lock after editing its declaration or registry:
+To recreate the sample lock from scratch, supply the example records once.
 
 ```sh
-./buck2 mod resolve
+./buck2 mod resolve --records examples/catalog/index.json
+./buck2 mod check
 ```
 
 ## Add Buckmod to a project
@@ -144,22 +145,12 @@ its public dependency graph from the lock. A root `overrides` entry replaces a r
 the graph. See [source selection](docs/resolution.md#source-dependencies)
 for local paths, conflicts and the client protocol needed to discover new cells.
 
-To use a version such as `"calc": "acme/calc@1.0"`, merge a pinned index into the
-configuration. The archive contains `index.json` at its cell root. The
-registry can also supply metadata for a project that only ships BUCK files.
-
-```ini
-[cells]
-registry = tools/registry
-[external_cells]
-registry = archive
-[external_cell_registry]
-url = https://example.org/registry.tar.gz
-sha256 = <64 lowercase hexadecimal digits>
-strip_prefix = registry-1
-[cell_mappings]
-buckmod = root,registry
-```
+To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
+`MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
+The client reads a registry over HTTP. The resolver receives a temporary
+JSON file and stores the releases the project uses in the lock. Registry
+discovery and cache state stay outside Buck2. For a local collection of
+release records, pass `./buck2 mod resolve --records records.json`.
 
 Generate the lock once and after changing dependencies. Buck2 reads
 configuration before running BXL. The client prepares the source cells in
@@ -217,7 +208,8 @@ See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buc
 
 | Workspace command | Result |
 | --- | --- |
-| `./buck2 mod resolve` | Replace the lock if its contents changed. |
+| `./buck2 mod resolve` | Reuse locked records and direct source metadata to replace the lock if it changed. |
+| `./buck2 mod resolve --records FILE` | Supply additional exact records from a project-relative JSON file for this invocation. |
 | `./buck2 mod check` | Verify the lock, effective settings and registered cells. |
 | `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
@@ -225,7 +217,7 @@ See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buc
 Use the bundled DotSlash launcher for Workspace Commands v1. The resolver
 reads the root declaration and the public records of direct source pins.
 It can select transitive Git and HTTP cells before downloading their trees.
-Registry-only projects can also call
+Projects with all records locked and no direct source pins can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
 The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
 
@@ -254,7 +246,7 @@ place `buck2-cpp-starter` (v0.3.0), `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
-The loopback registry builds archives from the checked-out rule trees.
+The loopback server serves archives from the checked-out rule trees.
 The source-only consumer tests a local toolchain and archived rule cells.
 To run its Linux x86-64 `import std` check, set `BUCKMOD_TEST_RELEASES` to
 the [release file](docs/toolchains.md#use-direct-sources) and run

@@ -1,4 +1,4 @@
 interface:
   display_name: "Buckmod"
-  short_description: "Resolve Buck2 workspaces and verify registry pins"
+  short_description: "Resolve Buck2 workspaces and verify release records"
   default_prompt: "Use $buckmod to inspect my workspace dependencies and verify the lock."

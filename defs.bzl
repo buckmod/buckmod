@@ -38,7 +38,7 @@ def _pin(cell):
         for k in ["git_origin", "commit_hash", "object_format", "url", "sha256", "strip_prefix"]
     ]
 
-_REGISTRY = _pin("registry") + [read_root_config("buckmod", "owner", "")]
+_OWNER = read_root_config("buckmod", "owner", "")
 _RESOLVER = _pin("buckmod")
 
 def _sorted(d: dict):
@@ -84,11 +84,8 @@ def module(
         fields = fields,
         public = public,
         extensions = {k: extensions[k].version for k in sorted(extensions)},
-        toolchains = [
-            (t.name, t.version, t.revision, t.inputs) if t.releases == None else
-            (t.name, t.version, t.revision, t.inputs, t.releases)
-            for t in toolchains
-        ],
+        toolchains = [(t.name, t.version, t.revision, t.inputs, t.releases != None) for t in toolchains],
+        owner = _OWNER,
         resolver = _RESOLVER,
     )
     digest = sha256(json.encode(inputs))
@@ -98,7 +95,7 @@ def module(
         toolchains = toolchains,
         extensions = extensions,
         digest = digest,
-        registry_pin = _REGISTRY,
+        owner = _OWNER,
         sources = sources,
         public = public,
         **fields

@@ -2,7 +2,7 @@
 
 def _commands(ctx):
     entries = {
-        "resolve": "Resolve dependencies and replace the workspace lock",
+        "resolve": "Resolve dependencies and replace the workspace lock [--records FILE]",
         "check": "Check the lock and effective workspace configuration",
         "graph": "Show the resolved dependency graph",
         "explain": "Show requests and bindings for a module. Usage: buck2 mod explain NAME",
