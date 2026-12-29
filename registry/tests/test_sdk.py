@@ -16,26 +16,23 @@ class SDK(test_registry.Workspace):
         self.project = self.work / "demo"
         self.copy_project(self.project)
         shutil.copyfile(
-            test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "MODULE.bzl"
+            test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "buck/sdk.bzl"
         )
         self.addCleanup(self.buck, "kill")
+        pins = {}
+        for path in (test_registry.DATA / "sdk").glob("*.json"):
+            pins.update(json.loads(path.read_text()))
+        (self.project / "buck/pins.json").write_text(json.dumps(pins))
         self.cfg = self.project / ".buckconfig.d"
         self.cfg.mkdir()
         test_registry.sync(self.project, self.origin, self.publish()["sha256"])
         (self.project / ".buckconfig.local").write_text(
-            "[rules_cppm]\nhost_sdk = host\n"
+            "[cxx]\nhost_sdk = host\n"
         )
 
     def resolve(self):
         self.buck("mod", "resolve")
         self.buck("mod", "check")
-        lock = (self.cfg / "modules.lock").read_text()
-        return {
-            k: json.loads(v)
-            for line in lock.splitlines()
-            for k, sep, v in [line.strip().partition(" = ")]
-            if sep and k in ("profiles", "artifacts")
-        }
 
     def output(self, label, mode):
         return (
@@ -48,7 +45,7 @@ class SDK(test_registry.Workspace):
         expected = lock.read_bytes()
         public, private = expected.splitlines()[1:3]
         self.assertNotIn(b"libcxx@", public)
-        self.assertIn(b"libcxx@23.1.8-1", private)
+        self.assertNotIn(b"libcxx@", private)
         self.assertNotIn(b"/snapshots/", expected)
         shutil.rmtree(self.dist / "snapshots")
         (self.dist / "latest.json").unlink()
@@ -57,15 +54,7 @@ class SDK(test_registry.Workspace):
         self.assertEqual(lock.read_bytes(), expected)
 
     def test_profiles(self):
-        selected = self.resolve()
-        profiles = dict(selected["profiles"])
-        self.assertEqual(profiles["host"]["runtime"], profiles["newer"]["runtime"])
-        self.assertNotEqual(profiles["host"]["sysroot"], profiles["newer"]["sysroot"])
-        self.assertEqual(profiles["newer"]["linkage"], "shared")
-        self.assertIsNone(profiles["custom"]["runtime"])
-        for name in ("arm", "host", "newer", "musl", "arm_musl"):
-            pin = selected["artifacts"][profiles[name]["runtime"].removeprefix(":cxx_")]
-            self.assertEqual(pin["target"], profiles[name]["triple"])
+        self.resolve()
         (self.project / "BUCK").write_text(
             'cxx_library(name="probe",srcs=["probe.cc"])\n'
         )
@@ -105,15 +94,16 @@ class SDK(test_registry.Workspace):
                 self.assertIn("seed", report)
 
     def test_incomplete(self):
-        file = self.project / "MODULE.bzl"
+        file = self.project / "buck/sdk.bzl"
         original = file.read_text()
         for old, new, msg in [
-            ("libcxx@23.1.8-1", "libcxx@22.1.8-1", "Missing SDK release"),
+            ("libcxx@23.1.8-1", "libcxx@22.1.8-1", "Missing SDK pin"),
             ("el8@2026.12.1-1", "el7@2026.12.1-1", "matching sysroot"),
         ]:
             file.write_text(original.replace(old, new))
+            self.buck("mod", "check")
             with self.assertRaisesRegex(AssertionError, msg):
-                self.buck("mod", "resolve")
+                self.buck("targets", "toolchains//:cxx")
 
     @unittest.skipUnless(
         os.getenv("BUCKMOD_TEST_SDK"),
@@ -147,13 +137,13 @@ class SDK(test_registry.Workspace):
         selection.unlink()
         with self.assertRaisesRegex(AssertionError, "requires one host SDK"):
             self.output("//gen:probe", "arm")
-        manifest = self.project / "MODULE.bzl"
+        manifest = self.project / "buck/sdk.bzl"
         original = manifest.read_text()
         manifest.write_text(
             "".join(
                 line
                 for line in original.splitlines(keepends=True)
-                if not any(f'"{key}": sdk(' in line for key in ("newer", "custom"))
+                if not any(f'"{key}": struct(' in line for key in ("newer", "custom"))
             )
         )
         self.resolve()
@@ -162,7 +152,7 @@ class SDK(test_registry.Workspace):
         )
         self.output("//gen:probe", "arm")
         manifest.write_text(original)
-        selection.write_text("[rules_cppm]\nhost_sdk = host\n")
+        selection.write_text("[cxx]\nhost_sdk = host\n")
         self.resolve()
         driver = self.output("toolchains//:cxx_compiler", "host") / "bin/clang++"
         for mode in ("host", "newer", "arm", "musl", "arm_musl"):

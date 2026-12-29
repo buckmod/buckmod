@@ -51,13 +51,7 @@ def validate_key(key):
 
 def validate(key, entry):
     name = validate_key(key)
-    if type(entry.get("dev_only", False)) is not bool:
-        raise ValueError("Expected a boolean dev_only")
-    if "toolchain" in entry:
-        alias(entry["toolchain"])
-        if entry.get("dev_only"):
-            raise ValueError("Expected a distinct toolchain role")
-    unknown = entry.keys() - {"deps", "platform", "dev_only", "toolchain"}
+    unknown = entry.keys() - {"deps", "platform"}
     if unknown:
         raise ValueError(f"{key}: unexpected module fields {sorted(unknown)}")
     if not isinstance(entry.get("deps", {}), dict):

@@ -48,37 +48,30 @@ class CppWorkspace(Workspace):
             + (self.example / ".buckconfig").read_text().split("[bxl_aliases]")[1]
         )
         patterns = " ".join(
-            f"target:{cell}//...->//buck/config:default"
-            for cell in ("", "prelude", "rules_cppm", "toolchains")
+            f"target:{cell}//...->toolchains//config:default"
+            for cell in ("", "prelude", "toolchains")
         )
         config = config.replace("target://...->prelude//platforms:default", patterns)
         config = config.replace(
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
-        imports = 'load("@buckmod//:defs.bzl", "module", "toolchain", "archive")'
-        registration = 'toolchain("rules_cpp_toolchain", "0.1.2")'
-        if release:
-            host = platform.machine() + "-unknown-linux-gnu"
-            imports += '\nload("//buck:clangup.bzl", "clangup")'
-            registration = (
-                f'clangup(rules="0.1.2", compiler="{release}", host="{host}")'
-            )
+        config = config.replace(
+            "[cell_mappings]", "[cell_mappings]\ntoolchains = root,prelude"
+        )
+        dev_deps = dev_deps | {"cxx_rules": "rules_cpp_toolchain@0.2.0"}
         overrides = f'{{"calc": archive(**{source!r})}}' if source else "{}"
         files = {
             "BUCK": (self.example / "BUCK").read_text(),
-            ".buckconfig": config + f"[rules_cppm]\ncompiler = {compiler}\n",
-            "MODULE.bzl": f'''{imports}
-manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
-                  platform=["prelude", "toolchains"], overrides={overrides},
-                  toolchains=[{registration}])
+            ".buckconfig": config + f"[cxx]\ncompiler = {compiler}\n",
+            "MODULE.bzl": f'''module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
+                  platform=["prelude", "toolchains"], overrides={overrides})
 ''',
             "PACKAGE": (self.example / "PACKAGE").read_text(),
             ".clang-tidy": (self.example / ".clang-tidy").read_text(),
             ".clang-format": (self.example / ".clang-format").read_text(),
         }
         for path in [
-            "buck/config",
-            "buck/toolchains",
+            "buck",
             "math" if name == "calc" else "app",
         ]:
             files.update(
@@ -93,9 +86,11 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
                 "//math:math", "calc//math:math"
             )
         if release:
-            files["buck/clangup.bzl"] = (
-                self.packages / "rules_cpp_toolchain/clangup.bzl"
+            files["buck/pins.json"] = Path(
+                os.environ["BUCKMOD_CLANG_INDEX"]
             ).read_text()
+            host = platform.machine() + "-unknown-linux-gnu"
+            files["buck/sdk.bzl"] = f'SDK = dict(compiler="{release}", host="{host}")\n'
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,7 +118,6 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             ),
         )
 
-        rules = self.archive("rules", tree(self.packages / "rules_cppm"))
         checks = self.archive("devtools", tree(self.packages / "cpp_devtools"))
         for name, data in tree(self.packages / "rules_cpp_toolchain").items():
             file = self.root / "compiler" / name
@@ -131,14 +125,12 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             file.write_text(data)
         cfg = self.root / ".buckconfig.d"
         cfg.mkdir()
-        (
-            self.root / "MODULE.bzl"
-        ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
-manifest = module(
+        (self.root / "MODULE.bzl").write_text(f"""module(
     "demo",
-    deps = {{"rules_cppm": archive(package="buckmod/rules_cppm", **{rules!r})}},
-    dev_deps = {{"cpp_devtools": archive(package="buckmod/cpp_devtools", **{checks!r})}},
-    toolchains = [toolchain("buckmod/rules_cpp_toolchain", local("compiler"))],
+    dev_deps = {{
+        "cpp_devtools": archive(package="buckmod/cpp_devtools", **{checks!r}),
+        "cxx_rules": local("compiler", package="buckmod/rules_cpp_toolchain"),
+    }},
 )
 """)
         self.run_mod("resolve")
@@ -150,7 +142,7 @@ manifest = module(
         self.buck("run", "//app:app")
         db = self.buck("bxl", "compdb", "--", "--target", "root//app:app")
         self.assertTrue((self.root / json.loads(db)["path"]).is_file())
-        self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
+        self.buck("run", "//app:app", "-c", "cxx.compiler=gcc")
         root = self.root / "MODULE.bzl"
         implementation = self.root / "compiler/.buckconfig.d/modules.lock"
         originals = {p: p.read_text() for p in (root, implementation)}
@@ -166,27 +158,19 @@ manifest = module(
         self.run_mod("check")
 
         if path := os.getenv("BUCKMOD_TEST_RELEASES"):
-            shutil.copyfile(path, self.root / "releases.json")
-            manifest = self.root / "MODULE.bzl"
-            manifest.write_text(
-                'load("//:releases.json", releases = "value")\n'
-                'load("//buck:clangup.bzl", "clangup", "sdk")\n'
-                + manifest.read_text().replace(
-                    'toolchain("buckmod/rules_cpp_toolchain", local("compiler"))',
-                    'clangup(module_name="buckmod/rules_cpp_toolchain", rules=local("compiler"), releases=releases, compiler="clang@23.1.8-1", '
-                    'host="x86_64-unknown-linux-gnu", runtime="libcxx@23.1.8-1", '
-                    'targets={"host": sdk("x86_64-unknown-linux-gnu", "el7@2026.12.1-1")})',
-                )
+            shutil.copyfile(path, self.root / "buck/pins.json")
+            before = (cfg / "modules.lock").read_bytes()
+            (self.root / "buck/sdk.bzl").write_text(
+                'SDK = dict(compiler="clang@23.1.8-1", '
+                'host="x86_64-unknown-linux-gnu", runtime="libcxx@23.1.8-1", '
+                'targets={"host": struct(triple="x86_64-unknown-linux-gnu", sysroot="el7@2026.12.1-1")})\n'
             )
             (self.root / "app/main.cc").write_text(
                 "import std;\nimport math;\nint main() {return std::abs(square(-7)) != 49;}\n"
             )
             self.run_mod("resolve")
             self.run_mod("check")
-            self.assertIn(
-                "el7@2026.12.1-1",
-                self.run_mod("explain", "buckmod/rules_cpp_toolchain"),
-            )
+            self.assertEqual(before, (cfg / "modules.lock").read_bytes())
             self.buck("run", "//app:app", timeout=600)
 
     def test_consumer(self):
@@ -201,17 +185,15 @@ manifest = module(
 
     def consume(self, mtest=None, direct=False):
         packages = self.packages
-        rules = {"rules_cppm": "0.9.3"}
+        rules = {}
         index = {
-            "rules_cppm@0.9.3": self.rules("rules", packages / "rules_cppm"),
-            "rules_cpp_toolchain@0.1.2": self.rules(
+            "rules_cpp_toolchain@0.2.0": self.rules(
                 "compiler",
                 packages / "rules_cpp_toolchain",
                 deps=rules,
-                toolchain="cxx",
             ),
-            "cpp_devtools@0.1.3": self.rules(
-                "checks", packages / "cpp_devtools", dev_only=True, deps=rules
+            "cpp_devtools@0.2.0": self.rules(
+                "checks", packages / "cpp_devtools", deps=rules
             ),
         }
         dev_deps = {}
@@ -225,7 +207,6 @@ manifest = module(
                 self.archive("unit", sources),
                 platform=["prelude", "toolchains"],
                 deps=rules,
-                dev_only=True,
             )
             dev_deps = {"mtest": "1"}
         consumer = self.root
@@ -255,13 +236,12 @@ manifest = module(
             records = json.loads(Path(path).read_text())
             (release,) = records.keys()
             self.assertTrue(release.startswith("clang@"))
-            index.update(records)
         self.project(
             index,
             "app",
             "clang",
             rules | {"calc": "1"},
-            {"cpp_devtools": "0.1.3"},
+            {"cpp_devtools": "0.2.0"},
             release=release,
             source=archive if direct else None,
         )
@@ -273,9 +253,7 @@ manifest = module(
         self.assertEqual(self.buck("targets", "calc//math:").strip(), "calc//math:math")
         self.buck("run", "//app:app", timeout=1800 if release else 120)
         self.assertEqual(self.buck("targets", "calc//...").strip(), "calc//math:math")
-        self.assertCountEqual(
-            self.requests, ["/calc.tar.gz", "/compiler.tar.gz", "/rules.tar.gz"]
-        )
+        self.assertCountEqual(self.requests, ["/calc.tar.gz", "/compiler.tar.gz"])
         args = ("--", "--target", "root//app:app")
         self.assertNotIn("/checks.tar.gz", self.requests)
         self.buck("bxl", "compdb", "--", "--help")

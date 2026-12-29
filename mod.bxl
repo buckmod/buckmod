@@ -1,8 +1,9 @@
 """Resolve direct sources from their public locks in one BXL invocation."""
 
-load("@root//:MODULE.bzl", "manifest")
+load("//:defs.bzl", "module")
 load("//internal:closure.bzl", "consume", "inputs", "direct_sources")
 load("//internal:commands.bxl", "run")
+load("//internal:inspect.bzl", "inspect")
 load("//internal:lock.bzl", "active_config")
 load("//internal:validate.bzl", "check_root")
 
@@ -10,6 +11,12 @@ _ACTIVE = active_config()
 
 def _command(command):
     def impl(ctx):
+        if command in ["graph", "explain"]:
+            inspect(ctx, ctx.cli_args.name if command == "explain" else None)
+            return
+
+        sources = ctx.module_sources
+        manifest = module(**sources.manifest())
         extra = {}
         if command == "resolve" and ctx.cli_args.records:
             path = ctx.cli_args.records
@@ -26,13 +33,8 @@ def _command(command):
                 location = ctx.root().rstrip("/") + "/" + pin["path"]
                 if location in [p for c, p in cells.items() if c not in _ACTIVE["cells"]]:
                     fail("Reserved source path " + pin["path"])
-                text = ctx.fs.read_text("root//" + pin["path"] + "/.buckconfig.d/modules.lock")
-            elif "git" in pin:
-                text = ctx.fs.source_lock("git", pin["git"], pin["commit"], "")
-            else:
-                text = ctx.fs.source_lock("archive", pin["url"], pin["sha256"], pin.get("strip_prefix", ""))
-            consume(records, name, pin, text)
-        run(ctx, command, {"config": _ACTIVE, "cells": cells}, records, ctx.cli_args.name if command == "explain" else "", extra = extra)
+            consume(records, name, pin, sources.read_lock(pin))
+        run(ctx, command, manifest, sources.self_alias(manifest.name), _ACTIVE, cells, records, extra)
 
     args = {}
     if command == "resolve":

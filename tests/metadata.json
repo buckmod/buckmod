@@ -9,7 +9,6 @@
   {"name": "reserved role", "valid": false, "entry": {"toolchain": "root"}},
   {"name": "renames", "valid": false, "entry": {"rename": {"wire": "foo"}}},
   {"name": "private edges", "valid": false, "entry": {"dev_deps": {"runner": "other/tool@1"}}},
-  {"name": "private role", "valid": false, "entry": {"dev_only": true, "toolchain": "cxx"}},
   {"name": "platform", "valid": true, "entry": {"platform": ["prelude", "toolchains"]}},
   {"name": "duplicate platform", "valid": false, "entry": {"platform": ["prelude", "prelude"]}},
   {"name": "host import", "valid": false, "entry": {"platform": ["buckmod"]}},

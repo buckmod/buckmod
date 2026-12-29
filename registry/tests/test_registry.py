@@ -21,7 +21,8 @@ from registry.publish import publish
 DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT / "registry/tests/fixtures")).resolve()
 EXAMPLES = ROOT / "examples/registry"
 VERSIONS = {
-    name: spec.split("@")[1] for name, spec in load(EXAMPLES / "versions.json").items()
+    path.parent.parent.name: path.parent.name
+    for path in sorted((DATA / "modules").glob("*/*/metadata.json"))
 }
 STARTER = {name: f"{name}@{version}" for name, version in VERSIONS.items()}
 
@@ -90,8 +91,9 @@ class Workspace(unittest.TestCase):
             else:
                 shutil.copy2(path, project / name)
         if catalog:
-            shutil.copyfile(EXAMPLES / "MODULE.bzl", project / "MODULE.bzl")
-            (project / "versions.json").write_text(json.dumps(VERSIONS))
+            (project / "MODULE.bzl").write_text(
+                (EXAMPLES / "MODULE.bzl").read_text().replace('"buckmod/', '"')
+            )
         else:
             manifest = (self.starter / "MODULE.bzl").read_text()
             for name in VERSIONS:
@@ -144,9 +146,7 @@ class Workspace(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
-            timeout=1800
-            if os.getenv("BUCKMOD_TEST_R2") or os.getenv("BUCKMOD_TEST_SDK")
-            else 120,
+            timeout=1800 if os.getenv("BUCKMOD_TEST_SDK") else 120,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -175,9 +175,7 @@ class Registry(Workspace):
             first, {"schema": "buckmod.registry/v1", "sha256": first["sha256"]}
         )
         self.assertEqual(load(self.dist / "latest.json"), first)
-        self.assertEqual(index[STARTER["rules_cpp_toolchain"]]["toolchain"], "cxx")
-        self.assertTrue(index[STARTER["cpp_devtools"]]["dev_only"])
-        self.assertIn("clang@23.1.8-1", index)
+        self.assertNotIn("clang@23.1.8-1", index)
         for name in STARTER.values():
             entry = index[name]
             self.assertNotIn("source", entry)
@@ -192,18 +190,16 @@ class Registry(Workspace):
         release = alternate / "modules/extra/1/metadata.json"
         release.parent.mkdir(parents=True)
         pin = {"url": "https://example.org/extra.tar.gz", "sha256": "a" * 64}
-        release.write_text(json.dumps({"source": pin}))
+        release.write_text(json.dumps({"source": pin, "deps": {"missing": "1"}}))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.publish(alternate)
+        self.assertEqual(load(self.dist / "latest.json"), first)
+
+        release.write_text(json.dumps({"source": pin, "deps": VERSIONS}))
         second = self.publish(alternate)
         self.assertNotEqual(first["sha256"], second["sha256"])
-        self.assertEqual(self.index(second)["extra@1"], pin)
+        self.assertEqual(self.index(second)["extra@1"], pin | {"deps": VERSIONS})
         self.assertEqual(self.index(first), index)
-        for dep in ("missing", "cpp_devtools", "rules_cpp_toolchain"):
-            release.write_text(
-                json.dumps({"source": pin, "deps": {dep: VERSIONS.get(dep, "1")}})
-            )
-            with self.assertRaisesRegex(ValueError, dep):
-                self.publish(alternate)
-            self.assertEqual(load(self.dist / "latest.json"), second)
 
     def test_native_metadata(self):
         self.publish()
@@ -248,8 +244,7 @@ class Registry(Workspace):
         for name, kwargs, message in [
             ("root", {}, "reserved"),
             ("a+b", {}, "Invalid"),
-            ("invalid", {"dev_only": "yes"}, "boolean"),
-            ("invalid", {"toolchain": "cxx", "dev_only": True}, "toolchain role"),
+            ("invalid", {"toolchain": "cxx"}, "toolchain"),
             ("invalid", {"rename": {"missing": "a"}}, "unexpected"),
             ("invalid", {"platform": ["registry"]}, "bootstrap cell"),
             (
@@ -291,9 +286,7 @@ class Registry(Workspace):
         removed = self.publish(candidate)
         for field, change in [
             ("sha256", {"source": source | {"sha256": "b" * 64}}),
-            ("toolchain", {"toolchain": "cxx"}),
             ("platform", {"platform": ["prelude"]}),
-            ("dev_only", {"dev_only": True}),
             ("deps", {"deps": {}}),
         ]:
             path.write_text(json.dumps(record | change))
@@ -317,7 +310,7 @@ class Registry(Workspace):
         _, requests = self.serve()
         sources = self.work / "sources"
         sources.mkdir()
-        for repo in ("rules_cppm", "rules_cpp_toolchain", "cpp_devtools"):
+        for repo in ("rules_cpp_toolchain", "cpp_devtools"):
             (sources / repo).symlink_to(self.sources / repo)
         self.sources = sources
         library = sources / "calc"
@@ -359,7 +352,6 @@ class Registry(Workspace):
             json.dumps(
                 {
                     "source": source,
-                    "deps": {"rules_cppm": VERSIONS["rules_cppm"]},
                     "platform": ["prelude", "toolchains"],
                 }
             )
@@ -374,8 +366,8 @@ class Registry(Workspace):
         module = self.project / "MODULE.bzl"
         module.write_text(
             module.read_text()
-            .replace('deps = {"rules_cppm"', 'deps = {"calc":"1","rules_cppm"')
-            .replace('dev_deps = {"cpp_devtools": versions["cpp_devtools"]},', "")
+            .replace("deps = {}", 'deps = {"calc":"1"}')
+            .replace(', "cpp_devtools": versions["cpp_devtools"]', "")
         )
         app = self.project / "app/BUCK"
         app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
@@ -392,12 +384,6 @@ class Registry(Workspace):
         index = self.index(pins)
         self.project = self.work / "demo"
         self.copy_project(self.project)
-        if os.getenv("BUCKMOD_TEST_R2"):
-            self.assertFalse(
-                os.getenv("BUCKMOD_TEST_GCC"),
-                "GCC needs the host toolchain registration",
-            )
-            shutil.copyfile(EXAMPLES / "clangup.bzl", self.project / "MODULE.bzl")
         configs = self.project / ".buckconfig.d"
         configs.mkdir()
         self.addCleanup(self.buck, "kill")
@@ -405,23 +391,20 @@ class Registry(Workspace):
         self.assertEqual(requests, [])
         sync(self.project, self.origin, pins["sha256"])
         lock = (configs / "modules.lock").read_text()
-        self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)
-        self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
+        self.assertIn("cxx_rules=rules_cpp_toolchain", lock)
+        self.assertIn("cpp_devtools = prelude,toolchains", lock)
         self.assertCountEqual(requests, [f"/snapshots/{pins['sha256']}.tar.gz"])
         requests.clear()
         self.buck("bxl", "compdb", "--", "--help")
         # BXL loads the selected function and its provider definitions to render help.
         self.assertCountEqual(
             requests,
-            [
-                urlsplit(index[STARTER[name]]["url"]).path
-                for name in ("cpp_devtools", "rules_cppm")
-            ],
+            [urlsplit(index[STARTER[name]]["url"]).path for name in ("cpp_devtools",)],
         )
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path
-            for key in (STARTER["rules_cppm"], STARTER["rules_cpp_toolchain"])
+            for key in (STARTER["rules_cpp_toolchain"],)
         }
         requests.clear()
         self.buck("mod", "check")
@@ -489,15 +472,11 @@ class Registry(Workspace):
             {Path(row["file"]).name for row in database},
             {"main.cc", "math.cppm", "square.cc"},
         )
-        if os.getenv("BUCKMOD_TEST_R2"):
-            self.assertIn("cxx_compiler", str(database))
         unit = load(self.project / cpp("prepare", "--file", "main.cc")["path"])
         self.assertEqual([Path(row["file"]).name for row in unit], ["main.cc"])
 
         if os.getenv("BUCKMOD_TEST_GCC"):
-            (self.project / ".buckconfig.local").write_text(
-                "[rules_cppm]\ncompiler = gcc\n"
-            )
+            (self.project / ".buckconfig.local").write_text("[cxx]\ncompiler = gcc\n")
             self.buck("run", "//app:app", "-m", "release")
             release = self.bxl("explain.bxl:explain", mode="release")
             self.assertEqual(release["runtime"]["compiler"], "gcc")

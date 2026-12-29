@@ -17,8 +17,8 @@ show = bxl_main(impl = _run, cli_args = {"text": cli_args.string()})
             },
         )
         index = {
-            "tools@1": dict(provider, dev_only=True),
-            "compiler@1": dict(provider, toolchain="cxx"),
+            "tools@1": provider,
+            "compiler@1": provider,
             "private@1": provider,
             "lib@1": dict(provider, deps={"private": "1"}),
         }
@@ -32,12 +32,11 @@ show = bxl_main(impl = _run, cli_args = {"text": cli_args.string()})
         self.assertIn("resolve", self.buck("mod", "--help"))
         self.assertIn("resolve", self.buck("help", "mod"))
         for tools in [True, False, True]:
-            fields = 'dev_deps={"dev":"tools@1"}, ' if tools else ""
+            dev = {"cxx_rules": "compiler@1"}
+            if tools:
+                dev["dev"] = "tools@1"
             manifest.write_text(
-                'load("@buckmod//:defs.bzl", "module", "toolchain")\n'
-                'manifest = module("app", deps={"lib":"1"}, '
-                + fields
-                + 'toolchains=[toolchain("compiler", "1")])\n'
+                f'module("app", deps={{"lib":"1"}}, dev_deps={dev!r})\n'
             )
             self.run_mod("resolve", "--records", "records.json")
             self.run_mod("check")

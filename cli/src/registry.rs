@@ -233,7 +233,6 @@ impl Index {
         self.records
             .range(prefix.clone()..)
             .take_while(|(k, _)| k.starts_with(&prefix))
-            .filter(|(_, v)| v.get("artifacts").is_none() && v.get("toolchain").is_none())
             .map(|(k, _)| &k[prefix.len()..])
             .collect()
     }

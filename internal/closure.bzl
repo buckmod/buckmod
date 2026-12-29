@@ -116,7 +116,7 @@ def replay(text, inherited, extra):
 
     def release(key):
         # The import index may contain unrelated or withdrawn records. Only
-        # compare identities consulted by a reachable edge or SDK callback.
+        # compare identities consulted by a reachable edge.
         if key in extra:
             _merge(result, key, extra[key], key)
         if key in result and type(result[key]) != "dict":

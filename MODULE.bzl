@@ -1,6 +1,4 @@
-load("@buckmod//:defs.bzl", "checkout", "module")
-
-manifest = module(
+module(
     name = "sample",
     deps = {"left": "1", "right": "1"},
     overrides = {

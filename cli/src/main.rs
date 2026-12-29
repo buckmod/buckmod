@@ -118,7 +118,7 @@ fn validate_hash(kind: &str, value: &str) -> Result<()> {
 }
 
 impl Source {
-    fn declaration(&self, package: Option<&str>) -> Result<Option<(&'static str, String)>> {
+    fn declaration(&self, package: Option<&str>) -> Result<Option<String>> {
         // JSON quoting also protects quotes and backslashes in Starlark strings.
         let quote = |s: &str| serde_json::to_string(s).unwrap();
         let package = package
@@ -126,9 +126,9 @@ impl Source {
             .unwrap_or_default();
         if let (Some(origin), Some(rev)) = (&self.git, &self.rev) {
             validate_hash("git", rev)?;
-            return Ok(Some((
-                "git",
-                format!("git({}, commit = \"{rev}\"{package})", quote(origin)),
+            return Ok(Some(format!(
+                "git({}, commit = \"{rev}\"{package})",
+                quote(origin)
             )));
         }
         if let (Some(url), Some(hash)) = (&self.archive, &self.sha256) {
@@ -138,12 +138,9 @@ impl Source {
                 .as_ref()
                 .map(|s| format!(", strip_prefix = {}", quote(s)))
                 .unwrap_or_default();
-            return Ok(Some((
-                "archive",
-                format!(
-                    "archive({}, sha256 = \"{hash}\"{prefix}{package})",
-                    quote(url)
-                ),
+            return Ok(Some(format!(
+                "archive({}, sha256 = \"{hash}\"{prefix}{package})",
+                quote(url)
             )));
         }
         if let Some(path) = &self.path {
@@ -152,7 +149,7 @@ impl Source {
                     .all(|part| token(part) && !part.contains('+')),
                 "expected a normalized project-relative path"
             );
-            return Ok(Some(("local", format!("local({}{package})", quote(path)))));
+            return Ok(Some(format!("local({}{package})", quote(path))));
         }
         Ok(None)
     }
@@ -356,22 +353,21 @@ fn run(cli: Cli) -> Result<()> {
                 token(name) && !name.contains('+'),
                 "invalid dependency name {name}"
             );
-            let (helper, value) =
-                if let Some((kind, text)) = source.declaration((id != name).then_some(id))? {
-                    ensure!(v.is_none(), "use a package name with a direct source");
-                    (Some(kind), text)
+            let value = if let Some(text) = source.declaration((id != name).then_some(id))? {
+                ensure!(v.is_none(), "use a package name with a direct source");
+                text
+            } else {
+                let fetched = load()?;
+                let version = select(&fetched, id, v)?;
+                index = Some(fetched);
+                let request = if id != name {
+                    format!("{id}@{version}")
                 } else {
-                    let fetched = load()?;
-                    let version = select(&fetched, id, v)?;
-                    index = Some(fetched);
-                    let request = if id != name {
-                        format!("{id}@{version}")
-                    } else {
-                        version
-                    };
-                    (None, format!("\"{request}\""))
+                    version
                 };
-            edits = manifest.add(if dev { "dev_deps" } else { "deps" }, name, &value, helper)?;
+                format!("\"{request}\"")
+            };
+            edits = manifest.add(if dev { "dev_deps" } else { "deps" }, name, &value)?;
         }
         Action::Remove { names } => {
             let mut selected = BTreeSet::new();

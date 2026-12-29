@@ -9,6 +9,8 @@ import subprocess
 import test_registry
 from test_registry import sync
 
+from registry.release import prepare
+
 
 class Sync(test_registry.Workspace):
     def git_workspace(self, project):
@@ -42,19 +44,18 @@ class Sync(test_registry.Workspace):
             {
                 "prelude": "bundled",
                 "buckmod": "bundled",
-                "_bmr_buckmod__rules_cppm": "git",
                 "_bmr_buckmod__rules_cpp_toolchain": "git",
                 "_bmr_buckmod__cpp_devtools": "git",
             },
         )
         self.buck("run", "//app:app")
         if os.getenv("BUCKMOD_TEST_GCC"):
-            self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
+            self.buck("run", "//app:app", "-c", "cxx.compiler=gcc")
         self.buck("mod", "check")
         self.buck("mod", "resolve")
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
         graph = self.buck("mod", "graph")
-        self.assertIn("toolchain cxx -> buckmod/rules_cpp_toolchain@git.", graph)
+        self.assertIn("buckmod/rules_cpp_toolchain@git.", graph)
         self.assertTrue(self.buck("bxl", "compdb", "--", "--target", "root//app:app"))
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
 
@@ -68,8 +69,8 @@ class Sync(test_registry.Workspace):
         manifest.write_text("invalid(")
         self.assertIn("resolve", self.buck("mod", "--help"))
         manifest.write_text(
-            original[: original.index("    dev_deps =")]
-            + original[original.index("    toolchains =") :]
+            original[: original.index('        "cpp_devtools": git(')]
+            + original[original.index('        "cxx_rules": git(') :]
         )
         self.buck("mod", "resolve")
         self.buck("mod", "check")
@@ -82,9 +83,22 @@ class Sync(test_registry.Workspace):
         self.buck("mod", "check")
         self.buck("bxl", "compdb", "--", "--help")
 
-    def test_git_library(self):
+    def test_starter_with_independent_toolchains(self):
         library = self.work / "library"
-        self.git_workspace(library)
+        self.copy_project(library, catalog=False)
+        manifest = library / "MODULE.bzl"
+        manifest.write_text(
+            manifest.read_text().replace('"demo",', '"demo", version = "1",', 1)
+        )
+        shutil.copyfile(
+            test_registry.EXAMPLES / "linux-sdk.bzl", library / "buck/sdk.bzl"
+        )
+        self.project = library
+        try:
+            self.buck("mod", "resolve")
+            self.buck("mod", "check")
+        finally:
+            self.buck("kill")
 
         def git(*args):
             return subprocess.check_output(
@@ -104,34 +118,60 @@ class Sync(test_registry.Workspace):
             "Create a library from the starter",
         )
         revision = git("rev-parse", "HEAD")
-        self.project = self.work / "consumer"
-        self.git_workspace(self.project)
-        self.addCleanup(self.buck, "kill")
-        manifest = self.project / "MODULE.bzl"
-        manifest.write_text(
-            manifest.read_text()
-            .replace('"demo",', '"consumer",', 1)
-            .replace(
-                "deps = {",
-                f'deps = {{"demo": git("{library.as_uri()}", commit = "{revision}"), ',
-                1,
-            )
+        self.serve()
+        self.dist.mkdir(exist_ok=True)
+        data, record = prepare(library, "lab/demo", "1", revision)
+        (self.dist / "demo.tar.gz").write_bytes(data)
+        record["url"] = self.origin + "/demo.tar.gz"
+        for source, spec in [
+            (
+                "git",
+                f'git("{library.as_uri()}", commit = "{revision}", package = "lab/demo")',
+            ),
+            ("registry", '"lab/demo@1"'),
+        ]:
+            with self.subTest(source=source):
+                self.project = self.workspace(self.work / source)
+                try:
+                    self.independent_consumer(
+                        spec, record if source == "registry" else None
+                    )
+                finally:
+                    self.buck("kill")
+
+    def independent_consumer(self, spec, record):
+        # The consumer has only Prelude toolchains and no project presets or SDK.
+        project = self.project
+        fixture = test_registry.ROOT / "registry/tests/fixtures/consumer"
+        shutil.copyfile(fixture / ".buckconfig", project / ".buckconfig")
+        (project / "toolchains").mkdir()
+        shutil.copyfile(
+            fixture / "toolchains/BUCK.fixture", project / "toolchains/BUCK"
         )
-        app = self.project / "app/BUCK"
-        app.write_text(app.read_text().replace("//math:math", "demo//math:math"))
-        # Removing the local provider ensures the app really imports the Git library.
-        shutil.rmtree(self.project / "math")
-        self.buck("mod", "resolve")
+        shutil.copyfile(self.starter / "app/main.cc", project / "main.cc")
+        (project / "BUCK").write_text(
+            'cxx_module_binary(name="app", srcs=["main.cc"], deps=["demo//math:math"])\n'
+        )
+        (project / "MODULE.bzl").write_text(
+            f'module("consumer", deps={{"demo": {spec}}})\n'
+        )
+        args = []
+        if record:
+            (project / "records.json").write_text(json.dumps({"lab/demo@1": record}))
+            args = ["--records", "records.json"]
+        self.buck("mod", "resolve", *args)
         self.buck("mod", "check")
-        settings = configparser.ConfigParser(interpolation=None)
-        settings.read(self.project / ".buckconfig.d/modules.lock")
-        self.assertEqual(
-            set(settings["cell_mappings"]["demo"].split(",")),
-            {"prelude", "rules_cppm=_bmr_buckmod__rules_cppm", "toolchains"},
+        lock = (project / ".buckconfig.d/modules.lock").read_text()
+        self.assertNotIn("rules_cpp_toolchain", lock)
+        self.assertNotIn("cpp_devtools", lock)
+        targets = self.buck("targets", "demo//...").splitlines()
+        self.assertTrue(
+            any(label.endswith("//math:math") for label in targets), targets
         )
-        self.buck("run", "//app:app")
+        self.assertFalse(any("//buck/" in label for label in targets), targets)
+        self.buck("run", "//:app")
         if os.getenv("BUCKMOD_TEST_GCC"):
-            self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
+            self.buck("run", "//:app", "-c", "smoke.compiler=gcc")
 
     def test_starter_pins(self):
         self.serve()
@@ -143,8 +183,7 @@ class Sync(test_registry.Workspace):
             subprocess.run, ["./buck2", "kill"], cwd=snapshot, capture_output=True
         )
         self.git_workspace(git)
-        self.assertFalse((git / "versions.json").exists())
-        versions = json.loads((snapshot / "versions.json").read_text())
+        versions = test_registry.VERSIONS
 
         def lock(project):
             config = configparser.ConfigParser(interpolation=None)
@@ -153,30 +192,12 @@ class Sync(test_registry.Workspace):
 
         http_lock = lock(snapshot)
         git_lock = lock(git)
-        commit = git_lock["external_cell__bmr_buckmod__rules_cpp_toolchain"][
-            "commit_hash"
-        ]
-        self.assertEqual(
-            (git / "buck/clangup.bzl").read_bytes(),
-            subprocess.check_output(
-                [
-                    "git",
-                    "-C",
-                    self.sources / "rules_cpp_toolchain",
-                    "show",
-                    commit + ":clangup.bzl",
-                ]
-            ),
-        )
         self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
-        for key in ["rules_cppm", "cpp_devtools", "rules_cpp_toolchain"]:
+        for key in ["cpp_devtools", "rules_cpp_toolchain"]:
             self.assertEqual(
                 git_lock["buckmod_packages"]["_bmr_buckmod__" + key], "buckmod/" + key
             )
         self.assertNotIn("rules_cppm", git_lock["cells"])
-        self.assertEqual(
-            git_lock["buckmod"]["toolchains"], http_lock["buckmod"]["toolchains"]
-        )
         # The Git starter and the registry example release independently.
         starter = lock(self.starter)
         self.assertEqual(
@@ -205,20 +226,18 @@ class Sync(test_registry.Workspace):
         lib = self.project / "lib"
         self.local_library(
             lib,
-            'load("@buckmod//:defs.bzl", "module")\n'
-            'manifest = module("lib", platform = ["prelude", "toolchains"])\n',
+            'module("lib", platform = ["prelude", "toolchains"])\n',
         )
         (lib / "BUCK").write_text(
             'genrule(name = "mode", out = "mode", cmd = select({'
-            '"toolchains//:asan": "echo address > $OUT", '
+            '"toolchains//config:sanitizer[address]": "echo address > $OUT", '
             '"DEFAULT": "echo plain > $OUT"}))\n'
         )
         module = self.project / "MODULE.bzl"
         module.write_text(
-            'load("@buckmod//:defs.bzl", "local")\n'
-            + module.read_text().replace(
-                'deps = {"rules_cppm"',
-                'overrides = {"lib": local("lib")}, deps = {"lib": "1", "rules_cppm"',
+            module.read_text().replace(
+                "deps = {}",
+                'overrides = {"lib": local("lib")}, deps = {"lib": "1"}',
             )
         )
         sync(self.project, self.origin)
@@ -268,11 +287,7 @@ class Sync(test_registry.Workspace):
         self.assertEqual(lock.read_bytes(), before)
         module = self.project / "MODULE.bzl"
         original = module.read_text()
-        module.write_text(
-            original.replace(
-                'deps = {"rules_cppm"', 'deps = {"absent":"1", "rules_cppm"'
-            )
-        )
+        module.write_text(original.replace("deps = {}", 'deps = {"absent":"1"}'))
         with self.assertRaises(subprocess.CalledProcessError):
             sync(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
@@ -288,11 +303,7 @@ class Sync(test_registry.Workspace):
             sync(self.project, self.origin)
         local.unlink()
         self.assertEqual(lock.read_bytes(), before)
-        module.write_text(
-            original.replace(
-                'deps = {"rules_cppm"', 'deps = {"demo_lib":"1", "rules_cppm"'
-            )
-        )
+        module.write_text(original.replace("deps = {}", 'deps = {"demo_lib":"1"}'))
         self.assertNotEqual(sync(self.project, self.origin), digest)
         self.assertIn(b"demo_lib", lock.read_bytes())
         self.assertIn("project edit", owned.read_text())

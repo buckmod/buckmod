@@ -1,6 +1,7 @@
 """The lock is a native .buckconfig.d fragment read by the next Buck2 command."""
 
 load(":identity.bzl", "cell")
+load(":inspect.bzl", "snapshot")
 
 _MOUNT = ".buckmod/"
 
@@ -23,12 +24,11 @@ def sections(manifest, graph, self_alias = False, header = None):
     nodes = graph.nodes
     names = sorted(nodes)
     sources = {n: nodes[n].public for n in names if nodes[n].public != None}
-    inputs = [manifest.digest, sources, header if header != None else graph.used, graph.explicit]
+    inputs = [manifest.digest, sources, header if header != None else graph.used]
     result = {
         "buck2": {"strict_cell_mappings": "true"},
         "buckmod": {
             "inputs": sha256(json.encode(inputs)),
-            "toolchains": ",".join(graph.toolchains) or "-",
             "modules": ",".join([cell(n) for n in names]) or "-",
         },
         "buckmod_versions": {cell(n): nodes[n].version for n in names},
@@ -44,20 +44,13 @@ def sections(manifest, graph, self_alias = False, header = None):
             fail("Root alias conflicts with a dependency: " + manifest.name)
         root[manifest.name] = "root"
     result["cell_mappings"] = {"root": _mapping(root)} | {cell(n): _mapping(nodes[n].aliases) for n in names}
-    if graph.toolchains:
-        bindings = {"root": "root", "prelude": "prelude"}
-        for role, row in graph.toolchains.items():
-            name = row["module"]
-            bindings[role + "_rules"] = name
-            result["buckmod_toolchain_" + role] = row | {"module": cell(name)}
-        result["cell_mappings"]["toolchains"] = _mapping(bindings)
-    if header != None:
-        result["_metadata"] = header
     remote = [n for n in names if not nodes[n].path]
     if remote:
         result["external_cells"] = {}
     for name in remote:
         external(result, cell(name), nodes[name].entry)
+    if header != None:
+        result["_metadata"] = header + "\n" + snapshot(manifest, graph, result["cell_mappings"])
     return result
 
 def render(config):
@@ -100,20 +93,17 @@ def _names(key):
 def active_config():
     """Capture managed keys during loading, before discovery changes any cells."""
     names = _names("modules")
-    roles = _names("toolchains")
     keys = {
         "buck2": ["strict_cell_mappings"],
-        "buckmod": ["inputs", "modules", "toolchains"],
+        "buckmod": ["inputs", "modules"],
         "buckmod_versions": names,
         "buckmod_packages": names,
         "cells": names,
-        "cell_mappings": names + ["root", "toolchains"],
+        "cell_mappings": names + ["root"],
         "external_cells": names,
     }
     for name in names:
         keys["external_cell_" + name] = ["url", "sha256", "strip_prefix", "git_origin", "commit_hash", "object_format"]
-    for role in roles:
-        keys["buckmod_toolchain_" + role] = ["module", "version", "profiles", "options", "artifacts"]
     return {section: {k: read_root_config(section, k) for k in fields} for section, fields in keys.items()}
 
 def config_mismatch(config, active):

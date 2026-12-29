@@ -61,18 +61,6 @@ def check_root(m):
     for name in m.dev_deps:
         if name in m.deps:
             return name + " appears in both deps and dev_deps"
-    registrations = {}
-    for tc in m.toolchains:
-        error = check_deps({tc.name: tc.version}, sources = True, identities = True)
-        if error:
-            return error
-        if tc.name in registrations:
-            return "Duplicate toolchain registration: " + tc.name
-        if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and type(m.overrides[tc.name]) == "string"):
-            return "Select the toolchain only in toolchains: " + tc.name
-        if type(tc.version) == "dict" and "checkout" in tc.version:
-            return "Use checkout only in overrides"
-        registrations[tc.name] = True
     local = dict(m.checkouts)
     for name, source in m.sources.items():
         if name in local:
@@ -142,12 +130,8 @@ def check_entry(entry, local, source_deps = False):
     for field in entry:
         if field in ["toolchains", "overrides", "local_paths", "bootstrap"]:
             return "Root-only field in registry record: " + field
-        if field not in ["toolchain", "dev_only", "git", "commit", "url", "sha256", "strip_prefix", "deps", "platform"]:
+        if field not in ["git", "commit", "url", "sha256", "strip_prefix", "deps", "platform"]:
             return "Unknown registry field: " + field
-    if "toolchain" in entry and (not _alias(entry["toolchain"]) or entry.get("dev_only")):
-        return "Expected a toolchain role distinct from dev_only"
-    if type(entry.get("dev_only", False)) != "bool":
-        return "Expected a boolean dev_only flag"
     return check_deps(entry.get("deps", {}), sources = source_deps) or _remote(entry, local)
 
 def _remote(entry, local):

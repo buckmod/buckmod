@@ -173,9 +173,7 @@ class CliTest(Workspace):
         self.assertNotIn("org/lib", self.lock.read_text())
 
     def test_registry_and_cache(self):
-        self.index(
-            {"acme/lib@1": {}, "acme/lib@2": {}, "acme/tool@1": {"dev_only": True}}
-        )
+        self.index({"acme/lib@1": {}, "acme/lib@2": {}, "acme/tool@1": {}})
         self.cli("add", "acme/lib@1", "--as", "wire", "-y")
         self.cli("add", "acme/tool", "--dev", "-y")
         text = self.lock.read_text()
@@ -312,15 +310,13 @@ class CliTest(Workspace):
 
     def test_computed_pins_and_policy(self):
         original = (
-            'load("@buckmod//:defs.bzl", "module", "toolchain")\n'
-            'manifest = module("app",\n'
+            'module("app",\n'
             '    deps = {"log": versions["log"], "fmt": "org/fmt@1"},\n'
             '    overrides = {"fmt": "1"},\n'
-            '    toolchains = [toolchain("cxx", "org/cxx@1")],\n'
             ")\n"
         )
         self.manifest.write_text(original)
-        self.index({"org/fmt@2": {}, "org/cxx@2": {"toolchain": "cxx"}})
+        self.index({"org/fmt@2": {}})
         rows = json.loads(self.cli("outdated", "--json"))
         self.assertEqual(
             {r["alias"]: r["status"] for r in rows},

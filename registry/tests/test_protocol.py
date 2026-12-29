@@ -63,10 +63,11 @@ class Protocol(Workspace):
         self.addCleanup(self.buck, "kill")
         self.copy_project(self.project, catalog=False)
         cfg = self.project / ".buckconfig.d"
-        self.assertFalse((self.project / "versions.json").exists())
         manifest = self.project / "MODULE.bzl"
         manifest.write_text(
-            manifest.read_text().replace("deps = {", 'deps = {"company": "1",', 1)
+            manifest.read_text().replace(
+                "dev_deps = {", 'deps = {"company": "1"}, dev_deps = {', 1
+            )
         )
         self.assertEqual(sync(self.project, base + "/"), sha)
         self.assertEqual(
@@ -75,7 +76,7 @@ class Protocol(Workspace):
         self.buck("mod", "check")
         lock = (cfg / "modules.lock").read_text()
         self.assertIn(self.origin + "/company.tar.gz", lock)
-        self.assertIn("rules_cppm = git.", lock)
+        self.assertIn("_bmr_buckmod__rules_cpp_toolchain = git.", lock)
         self.assertNotIn("/company.tar.gz", requests)
         output = self.work / "hello"
         self.buck("build", "company//:internal", "--out", str(output))
@@ -108,13 +109,15 @@ class Protocol(Workspace):
         self.copy_project(self.project, catalog=False)
         self.addCleanup(self.buck, "kill")
         module = self.project / "MODULE.bzl"
-        deps = 'deps = {"a":"one/fmt@1", "b":"two/fmt@1", '
-        module.write_text(module.read_text().replace("deps = {", deps, 1))
+        deps = 'deps = {"a":"one/fmt@1", "b":"two/fmt@1"}, '
+        module.write_text(
+            module.read_text().replace("dev_deps = {", deps + "dev_deps = {", 1)
+        )
         config = self.project / ".buckconfig"
         config.write_text(
             config.read_text().replace(
-                "target:rules_cppm//...",
-                "target:a//...->//buck/config:default target:b//...->//buck/config:default target:rules_cppm//...",
+                "target:prelude//...",
+                "target:a//...->toolchains//config:default target:b//...->toolchains//config:default target:prelude//...",
             )
         )
         sync(self.project, self.origin)
@@ -125,14 +128,13 @@ class Protocol(Workspace):
         local = self.project / "checkout"
         self.local_library(
             local,
-            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("fmt", version="2")\n',
+            'module("fmt", version="2")\n',
         )
         (local / "BUCK").write_text(
             'genrule(name="id", out="owner", cmd="echo edited > $OUT", visibility=["PUBLIC"])'
         )
         module.write_text(
-            'load("@buckmod//:defs.bzl", "local")\n'
-            + module.read_text().replace(
+            module.read_text().replace(
                 deps, 'overrides={"one/fmt":local("checkout")}, ' + deps
             )
         )

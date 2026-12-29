@@ -111,8 +111,7 @@ class RegistryTest(Workspace):
         entry = self.archive("lib", {"BUCK": 'filegroup(name="lib", srcs=[])'})
         (self.root / ".buckconfig").write_text(self.config({"org/registry@1": entry}))
         (self.root / "MODULE.bzl").write_text(
-            'load("@buckmod//:defs.bzl", "module")\n'
-            'manifest = module("demo", deps={"registry": "org/registry@1"})\n'
+            'module("demo", deps={"registry": "org/registry@1"})\n'
         )
         self.run_mod("resolve", "--records", "records.json")
         self.run_mod("check")
@@ -128,17 +127,17 @@ class RegistryTest(Workspace):
         other = self.archive("other", {"config.bzl": 'compiler = "consumer"\n'})
         tools = self.archive("tools", {"BUCK": 'filegroup(name="tool", srcs=[])'})
         base = {
-            "cxx_rules@1": dict(own, toolchain="cxx"),
-            "cxx_rules@2": dict(other, toolchain="cxx"),
-            "devtools@1": dict(tools, dev_only=True),
+            "cxx_rules@1": own,
+            "cxx_rules@2": other,
+            "devtools@1": tools,
         }
-        manifest = """load("@buckmod//:defs.bzl", "module", "toolchain")
-manifest = module("lib", toolchains=[toolchain("cxx_rules", "1")], dev_deps={"devtools":"1"})
+        manifest = """module("lib", dev_deps={"cxx_rules":"1","devtools":"1"})
 """
         files = {
             "MODULE.bzl": manifest,
+            "compiler.bzl": 'load("@cxx_rules//:config.bzl", _compiler = "compiler")\ncompiler = _compiler',
             "PACKAGE": 'load("@toolchains//:config.bzl", "configure")\nconfigure()',
-            "toolchains/config.bzl": """load("@cxx_rules//:config.bzl", _compiler = "compiler")
+            "toolchains/config.bzl": """load("@root//:compiler.bzl", _compiler = "compiler")
 compiler = _compiler
 
 def configure():
@@ -158,7 +157,12 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.root = consumer.parent / "lib"
         self.root.mkdir()
         try:
-            files[".buckconfig"] = self.config(base) + "[expected]\ncompiler = own\n"
+            files[".buckconfig"] = (
+                self.config(base).replace(
+                    "[cell_mappings]", "[cell_mappings]\ntoolchains = root,prelude"
+                )
+                + "[expected]\ncompiler = own\n"
+            )
             for name, text in files.items():
                 dest = self.root / name
                 dest.parent.mkdir(exist_ok=True)
@@ -171,17 +175,18 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             self.root = consumer
         library = self.archive("lib", files)
         index = base | {"lib@1": dict(library, platform=["toolchains"])}
-        config = self.config(index) + "[expected]\ncompiler = consumer\n"
+        config = (
+            self.config(index).replace(
+                "[cell_mappings]", "[cell_mappings]\ntoolchains = root,prelude"
+            )
+            + "[expected]\ncompiler = consumer\n"
+        )
         (self.root / ".buckconfig").write_text(config)
         (self.root / "toolchains").mkdir()
-        for name in ["toolchains/config.bzl", "PACKAGE"]:
+        for name in ["toolchains/config.bzl", "PACKAGE", "compiler.bzl"]:
             (self.root / name).write_text(files[name])
         root = self.root / "MODULE.bzl"
-        root.write_text(
-            manifest.replace('"lib"', '"app"')
-            .replace('"1")', '"2")')
-            .replace('dev_deps={"devtools":"1"}', 'deps={"lib":"1"}')
-        )
+        root.write_text('module("app", dev_deps={"cxx_rules":"2"}, deps={"lib":"1"})\n')
         (self.root / "BUCK").write_text(
             'filegroup(name="app", srcs=["lib//:consumer"])'
         )
@@ -190,7 +195,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.assertNotIn("devtools", lock)
         self.assertNotIn(own["sha256"], lock)
         self.assertIn("lib = toolchains\n", lock)
-        self.assertIn("toolchains = cxx_rules,prelude,root", lock)
+        self.assertNotIn("toolchains = ", lock)
         # Platform resolution may load the root PACKAGE before the first build.
         self.assertNotIn("/lib.tar.gz", self.requests)
         self.buck("build", "//:app")
@@ -201,7 +206,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         for name in ["buckmod", "cxx_rules", "devtools"]:
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
         self.assertIn(
-            "root toolchain: cxx",
+            "cxx_rules@2",
             self.buck("bxl", "buckmod//mod.bxl:explain", "--", "--name", "cxx_rules"),
         )
         # Only BXL evaluates the root declaration and enforces the lock.
@@ -210,18 +215,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         self.buck("bxl", "buckmod//mod.bxl:check", error="[buckmod] inputs")
         self.assertNotEqual(lock, self.resolve())
         path = self.root / ".buckconfig.d/modules.lock"
-        path.write_text(path.read_text().replace("profiles = []", "profiles = {}"))
-        self.buck(
-            "bxl", "buckmod//mod.bxl:check", error="[buckmod_toolchain_cxx] profiles"
-        )
-        self.resolve()
-        self.buck(
-            "bxl",
-            "buckmod//mod.bxl:check",
-            "-c",
-            'buckmod_toolchain_cxx.artifacts={"extra":{}}',
-            error="[buckmod_toolchain_cxx] artifacts",
-        )
+        self.assertNotIn("buckmod_toolchain", path.read_text())
 
     def test_archive_consumer(self):
         library = self.archive(
@@ -256,9 +250,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         }
         config = self.config(index)
         (self.root / ".buckconfig").write_text(config)
-        (self.root / "MODULE.bzl").write_text("""load("@buckmod//:defs.bzl", "module")
-
-manifest = module(
+        (self.root / "MODULE.bzl").write_text("""module(
     "demo",
     deps = {"library": "1", "other": "1"},
 )

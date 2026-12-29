@@ -1,1 +1,1 @@
-["defs.bzl", "internal", "mod.bxl"]
+["declarations.bzl", "defs.bzl", "internal", "mod.bxl"]

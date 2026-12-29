@@ -1,7 +1,6 @@
 """Resolve one version per cell. Return a diagnostic string on invalid input."""
 
 load(":identity.bzl", "edges", "selection")
-load(":toolchains.bzl", "registrations")
 load(":validate.bzl", "bind_imports", "check_deps", "check_entry", "check_root")
 
 def _requests(owner, deps):
@@ -29,7 +28,7 @@ def _manifest_error(name, source, record):
     if record.get("pin", source) != source:
         return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
     public = record["public"]
-    allowed = ["deps", "platform", "toolchain", "dev_only", "version"]
+    allowed = ["deps", "platform", "version"]
     if type(public) != "dict" or any([k not in allowed for k in public]):
         return "Invalid public metadata for " + name
     if "version" in public:
@@ -46,7 +45,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, release, pending, nodes, records, allowed):
+def _expand(m, release, pending, nodes, records):
     for _ in range(4096):
         if not pending:
             return None
@@ -77,8 +76,6 @@ def _expand(m, release, pending, nodes, records, allowed):
                     )
             if name in nodes:
                 first = nodes[name]
-                if first.entry.get("toolchain") or first.entry.get("dev_only"):
-                    return "{} cannot import root-only package {}".format(owner, label)
                 if first.selected != selected:
                     return "Version conflict: {} requires {}@{}, but {} requires {}@{}. Set overrides in MODULE.bzl.".format(
                         first.requests[0][0], name, first.selected, owner, name, selected,
@@ -93,17 +90,9 @@ def _expand(m, release, pending, nodes, records, allowed):
                 entry = release(label)
                 if entry == None:
                     return "{} requires {}. Provide a source or import the exact release with mod resolve --records.".format(owner, label)
-            if type(entry) == "dict" and "artifacts" in entry:
-                return label + " is an artifact release, not a module"
             error = check_entry(entry, path != None, source_deps = source != None)
             if error:
                 return label + ": " + error
-            if entry.get("toolchain") and allowed != "toolchain":
-                return label + " must be registered by the root in toolchains"
-            if allowed == "toolchain" and not entry.get("toolchain"):
-                return label + " does not provide a toolchain role"
-            if entry.get("dev_only") and allowed != "dev":
-                return label + " is restricted to root dev_deps"
             deps = entry.get("deps", {})
             if "/" in name:
                 for alias, pin in deps.items():
@@ -120,7 +109,6 @@ def _expand(m, release, pending, nodes, records, allowed):
                 path = path,
             )
             pending.extend(_requests(label, deps))
-        allowed = None
     return "Module discovery did not converge"
 
 def _cycle(nodes):
@@ -167,23 +155,10 @@ def _bind(m, nodes):
         if type(bindings) == "string":
             return name + ": " + bindings
         node.aliases.update(bindings)
-    root = bind_imports("root", m.deps | m.dev_deps, m.bootstrap)
-    if type(root) == "string":
-        return root
-    roles = {}
-    for tc in m.toolchains:
-        role = nodes[tc.name].entry["toolchain"]
-        if role in roles:
-            return "Multiple toolchains provide " + role
-        roles[role] = True
-        alias = role + "_rules"
-        if alias in root or tc.name in root:
-            return "Toolchain alias conflict: " + tc.name
-        root[alias] = tc.name
-    return root
+    return bind_imports("root", m.deps | m.dev_deps, m.bootstrap)
 
 def resolve(m, releases = {}, records = None):
-    """Track the exact module and SDK records consulted by this project."""
+    """Track the exact module records consulted by this project."""
     error = check_root(m)
     if error:
         return error
@@ -201,14 +176,10 @@ def resolve(m, releases = {}, records = None):
         return entry
 
     nodes = {}
-    for owner, deps, kind in [
-        (m.name + " (toolchain)", {t.name: t.version for t in m.toolchains}, "toolchain"),
-        (m.name + " (dev)", m.dev_deps, "dev"),
-        (m.name, m.deps, None),
-    ]:
-        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind)
-        if error:
-            return error
+    pending = _requests(m.name, m.deps) + _requests(m.name + " (dev)", m.dev_deps)
+    error = _expand(m, release, pending, nodes, lookup)
+    if error:
+        return error
     error = _cycle(nodes)
     if error:
         return error
@@ -218,14 +189,8 @@ def resolve(m, releases = {}, records = None):
     for name in m.overrides:
         if name not in nodes:
             return "Unused root override: " + str(name)
-    explicit = {}
-    selected = registrations(m.toolchains, nodes, release, explicit)
-    if type(selected) == "string":
-        return selected
     return struct(
         used = {k: used[k] for k in sorted(used)},
-        explicit = explicit,
         nodes = {name: nodes[name] for name in sorted(nodes)},
         root = aliases,
-        toolchains = selected,
     )

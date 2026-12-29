@@ -1,10 +1,10 @@
-load("@buckmod//:defs.bzl", "module", "toolchain")
-load("//:versions.json", versions = "value")
+versions = {
+    "rules_cpp_toolchain": "buckmod/rules_cpp_toolchain@0.2.0",
+    "cpp_devtools": "buckmod/cpp_devtools@0.2.0"
+}
 
-manifest = module(
+module(
     "demo",
-    platform = ["prelude", "toolchains"],
-    deps = {"rules_cppm": versions["rules_cppm"]},
-    dev_deps = {"cpp_devtools": versions["cpp_devtools"]},
-    toolchains = [toolchain("rules_cpp_toolchain", versions["rules_cpp_toolchain"])],
+    deps = {},
+    dev_deps = {"cxx_rules": versions["rules_cpp_toolchain"], "cpp_devtools": versions["cpp_devtools"]},
 )

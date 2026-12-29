@@ -64,9 +64,6 @@ def validate_catalog(index, snapshots):
             key = version if "@" in version else f"{name}@{version}"
             if key not in index:
                 raise ValueError(f"{owner} requires missing {key}")
-            dep = index[key]
-            if dep.get("toolchain") or dep.get("dev_only") or "artifacts" in dep:
-                raise ValueError(f"{owner} cannot import {key} as a dependency")
             edges.add(owner, key)
     try:
         edges.prepare()
@@ -103,10 +100,8 @@ def publish(root, sources, output, base_url):
             "missing history.json. Restore the version history before publishing"
         )
     history = load(ledger) if ledger.exists() else {}
-    if not (root / "modules").is_dir() and not (root / "artifacts").is_dir():
-        raise ValueError(
-            "expected a registry data directory containing modules/ or artifacts/"
-        )
+    if not (root / "modules").is_dir():
+        raise ValueError("expected a registry data directory containing modules/")
 
     def archive(prefix, files):
         data = pack(files)
@@ -151,13 +146,6 @@ def publish(root, sources, output, base_url):
                 entry, snapshots[key] = read_package(key, files)
             pin = archive(f"modules/{name}", files)
         index[key] = entry | pin
-    for path in sorted((root / "artifacts").glob("*.json")):
-        for key, entry in load(path).items():
-            if key in index or not entry.get("artifacts"):
-                raise ValueError(f"duplicate or invalid artifact release {key}")
-            for pin in entry["artifacts"].values():
-                validate_pin(pin)
-            index[key] = entry
     validate_catalog(index, snapshots)
     check_releases(history, index)
     snapshot = archive("snapshots", {"index.json": (encode(index), False)})

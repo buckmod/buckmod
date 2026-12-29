@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use starlark_syntax::{
     codemap::Span,
-    syntax::{AstModule, Dialect, DialectTypes, ast::*, top_level_stmts::top_level_stmts},
+    syntax::{AstModule, Dialect, ast::*, top_level_stmts::top_level_stmts},
 };
 use std::{collections::BTreeMap, ops::Range};
 
@@ -35,8 +35,6 @@ pub struct Manifest<'a> {
     pub entries: BTreeMap<String, Entry>,
     groups: BTreeMap<&'static str, Range<usize>>,
     call: Range<usize>,
-    helpers: BTreeMap<String, String>,
-    import: Option<usize>,
     comments: Vec<Range<usize>>,
 }
 
@@ -51,7 +49,7 @@ fn literal(e: &AstExpr) -> Option<&str> {
     }
 }
 
-fn pin(name: &str, expr: &AstExpr, helpers: &BTreeMap<String, String>) -> Option<Pin> {
+fn pin(name: &str, expr: &AstExpr) -> Option<Pin> {
     if let Some(s) = literal(expr) {
         let (package, version) = s.split_once('@').unwrap_or((name, s));
         return Some(Pin::Registry {
@@ -67,7 +65,7 @@ fn pin(name: &str, expr: &AstExpr, helpers: &BTreeMap<String, String>) -> Option
     let Expr::Identifier(id) = &c.node else {
         return None;
     };
-    let kind = match helpers.get(&id.node.ident)?.as_str() {
+    let kind = match id.node.ident.as_str() {
         "git" => "git",
         "archive" => "archive",
         "local" => "local",
@@ -108,50 +106,31 @@ impl<'a> Manifest<'a> {
             "MODULE.bzl",
             src.into(),
             &Dialect {
-                enable_keyword_only_arguments: true,
-                enable_types: DialectTypes::ParseOnly,
-                enable_load_reexport: false,
-                enable_top_level_stmt: true,
+                enable_load: false,
+                enable_def: false,
+                enable_lambda: false,
                 ..Dialect::Standard
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let mut imports = BTreeMap::new();
-        let mut import = None;
-        let mut call = None;
-        for stmt in top_level_stmts(ast.statement()) {
+        let mut statements = top_level_stmts(ast.statement()).into_iter().peekable();
+        let expr = loop {
+            let stmt = statements.next().context("expected module(...)")?;
             match &stmt.node {
-                Stmt::Load(load)
-                    if matches!(
-                        load.module.node.as_str(),
-                        "@buckmod//:defs.bzl" | "//:defs.bzl"
-                    ) =>
-                {
-                    for arg in &load.args {
-                        imports.insert(arg.local.node.ident.clone(), arg.their.node.clone());
-                        if arg.their.node == "module" {
-                            import = Some(arg.span().end().get() as usize);
-                        }
-                    }
-                }
-                Stmt::Assign(a) if matches!(&a.lhs.node, AssignTarget::Identifier(i) if i.node.ident == "manifest") =>
-                {
-                    ensure!(
-                        call.replace(&a.rhs).is_none(),
-                        "multiple manifest assignments"
-                    );
-                }
-                _ => {}
+                Stmt::Assign(a)
+                    if matches!(&a.lhs.node, AssignTarget::Identifier(i)
+                    if !matches!(i.node.ident.as_str(), "module" | "local" | "git" | "archive" | "checkout")) =>
+                    {}
+                Stmt::Expression(expr) if statements.peek().is_none() => break expr,
+                _ => bail!("expected bindings followed by one module(...) declaration"),
             }
-        }
-        let expr = call.context("expected manifest = module(...)")?;
+        };
         let Expr::Call(c, args) = &expr.node else {
-            bail!("expected manifest = module(...)")
+            bail!("expected module(...)")
         };
         ensure!(
-            matches!(&c.node, Expr::Identifier(i) if i.node.ident == "module")
-                && imports.get("module").is_some_and(|s| s == "module"),
-            "expected a direct call to Buckmod's module()"
+            matches!(&c.node, Expr::Identifier(i) if i.node.ident == "module"),
+            "expected a direct call to module()"
         );
         let mut entries = BTreeMap::new();
         let mut groups = BTreeMap::new();
@@ -179,7 +158,7 @@ impl<'a> Manifest<'a> {
                 let name = literal(key).context("dependency keys must be literal strings")?;
                 let item = Entry {
                     group,
-                    pin: pin(name, val, &imports).unwrap_or(Pin::Computed),
+                    pin: pin(name, val).unwrap_or(Pin::Computed),
                     span: range(key.span.merge(val.span)),
                 };
                 ensure!(
@@ -193,8 +172,6 @@ impl<'a> Manifest<'a> {
             entries,
             groups,
             call: range(expr.span),
-            helpers: imports,
-            import,
             comments: ast.comments().iter().copied().map(range).collect(),
         })
     }
@@ -234,27 +211,12 @@ impl<'a> Manifest<'a> {
         Ok((span.clone(), format!("{quote}{value}{quote}")))
     }
 
-    pub fn add(
-        &self,
-        group: &str,
-        name: &str,
-        value: &str,
-        helper: Option<&str>,
-    ) -> Result<Vec<Edit>> {
+    pub fn add(&self, group: &str, name: &str, value: &str) -> Result<Vec<Edit>> {
         ensure!(
             !self.entries.contains_key(name),
             "{name} already exists, use update"
         );
         let mut edits = vec![];
-        if let Some(kind) = helper {
-            match self.helpers.get(kind) {
-                Some(id) => ensure!(id == kind, "{kind} is already bound to another symbol"),
-                None => {
-                    let pos = self.import.context("missing Buckmod load")?;
-                    edits.push((pos..pos, format!(", \"{kind}\"")));
-                }
-            }
-        }
         let item = format!("\"{name}\": {value}");
         let (scope, item) = match self.groups.get(group) {
             Some(dict) => (dict, item),
@@ -346,11 +308,10 @@ pub fn apply(src: &str, mut edits: Vec<Edit>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const LOAD: &str = "load(\"@buckmod//:defs.bzl\", \"module\")\n";
 
     #[test]
     fn preserve_formatting() {
-        let src = format!("{LOAD}# 版本\nmanifest = module('app', deps = {{\n    'a': 'org/a@1', # keep\n    'b': 'org/a@1',\n}}, toolchains = choose())\n")
+        let src = "# 版本\nmodule('app', deps = {\n    'a': 'org/a@1', # keep\n    'b': 'org/a@1',\n}, overrides = {})\n"
             .replace('\n', "\r\n");
         let m = Manifest::parse(&src).unwrap();
         assert!(m.find("org/a").is_err());
@@ -363,12 +324,11 @@ mod tests {
 
     #[test]
     fn add_to_commented_module() {
-        let src = format!("{LOAD}manifest = module(\n    'app'  # keep\n)\n");
+        let src = String::from("module(\n    'app'  # keep\n)\n");
         let m = Manifest::parse(&src).unwrap();
         let s = apply(
             &src,
-            m.add("dev_deps", "fmt", "local(\"vendor/fmt\")", Some("local"))
-                .unwrap(),
+            m.add("dev_deps", "fmt", "local(\"vendor/fmt\")").unwrap(),
         )
         .unwrap();
         assert!(s.contains("'app',  # keep\n    dev_deps = {\"fmt\": local(\"vendor/fmt\")},\n)"));
@@ -379,21 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn reject_unsupported_declarations() {
+        for src in [
+            "load('//:lib.bzl', 'git')\nmodule('app')",
+            "git = local\nmodule('app')",
+            "manifest = module('app')",
+            "module('app')\nmodule('other')",
+            "def name():\n    return 'app'\nmodule(name())",
+        ] {
+            assert!(Manifest::parse(src).is_err(), "{src}");
+        }
+    }
+
+    #[test]
     fn edit_only_literal_entries() {
-        let src = format!(
-            "{LOAD}manifest = module('app', deps={{'x': choose(), 'y':'1'}},dev_deps={{'tool':'1'}})"
-        );
-        let m = Manifest::parse(&src).unwrap();
+        let src = "v = '1'\nmodule('app', deps={'x': v, 'y':'1'},dev_deps={'tool':'1'})";
+        let m = Manifest::parse(src).unwrap();
         assert!(m.remove(&m.entries["x"]).is_err());
         let s = apply(
-            &src,
+            src,
             vec![
                 m.remove(&m.entries["y"]).unwrap(),
                 m.remove(&m.entries["tool"]).unwrap(),
             ],
         )
         .unwrap();
-        assert!(s.contains("choose()"));
+        assert!(s.contains("'x': v"));
         assert_eq!(Manifest::parse(&s).unwrap().entries.len(), 1);
         for arg in [
             "deps=f()",
@@ -401,7 +372,7 @@ mod tests {
             "deps={'x':'1'}, dev_deps={'x':'2'}",
             "**args",
         ] {
-            assert!(Manifest::parse(&format!("{LOAD}manifest = module('app', {arg})")).is_err());
+            assert!(Manifest::parse(&format!("module('app', {arg})")).is_err());
         }
     }
 }

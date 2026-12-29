@@ -8,7 +8,7 @@ from test_http import Workspace
 
 def module(name, **fields):
     args = "".join(f", {k}={v!r}" for k, v in fields.items())
-    return f'load("@buckmod//:defs.bzl", "module")\nmanifest = module("{name}"{args})\n'
+    return f'module("{name}"{args})\n'
 
 
 LOCK = ".buckconfig.d/modules.lock"
@@ -49,8 +49,7 @@ class Sources(Workspace):
         args = "".join(f", {k}={v!r}" for k, v in fields.items())
         pins = ", ".join(f"{name!r}: {expr}" for name, expr in overrides.items())
         self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module", "git", "archive", "local")\n'
-            f'manifest = module("app", deps={deps!r}, overrides={{{pins}}}{args})\n'
+            f'module("app", deps={deps!r}, overrides={{{pins}}}{args})\n'
         )
 
     def test_qualified_source_replay(self):
@@ -260,7 +259,10 @@ class Sources(Workspace):
         self.run_mod("resolve")
         new = self.lock.read_text()
         self.assertNotEqual(old, new)
-        self.assertEqual(old.split("toolchains = ")[1:], new.split("toolchains = ")[1:])
+        self.assertIn("[cell_mappings]", new)
+        self.assertEqual(
+            old.split("[cell_mappings]", 1)[1], new.split("[cell_mappings]", 1)[1]
+        )
         self.lock.write_text(new + "# changed\n")
         self.run_mod("check", error="differs from :resolve")
         self.run_mod("resolve")
@@ -307,8 +309,8 @@ class Sources(Workspace):
             ),
             (self.http_pin("missing", {"BUCK": ""}), "modules.lock"),
             (
-                self.http_pin("dev", {LOCK: record("codec", dev_only=True)}),
-                "restricted to root dev_deps",
+                self.http_pin("dev", {LOCK: record("codec", dev_deps={"runner": "1"})}),
+                "Invalid public metadata",
             ),
         ]:
             self.declare(deps, {"codec": bad})
@@ -385,10 +387,7 @@ class Sources(Workspace):
         lib.mkdir()
         nested = local(lib, "lib")
         nested.write_text(record("lib", version="1"))
-        self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module", "local")\n'
-            'manifest = module("app", deps={"lib": local("lib")})\n'
-        )
+        self.manifest.write_text('module("app", deps={"lib": local("lib")})\n')
         self.run_mod("resolve")
         self.run_mod("check")
         old = self.lock.read_bytes()

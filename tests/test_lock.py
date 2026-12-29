@@ -9,9 +9,7 @@ class LockTest(Workspace):
     def project(self, declaration, index):
         self.lock = self.root / ".buckconfig.d/modules.lock"
         self.manifest = self.root / "MODULE.bzl"
-        self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module")\n' + declaration
-        )
+        self.manifest.write_text(declaration)
         (self.root / "BUCK").touch()
         (self.root / ".buckconfig").write_text(self.config(index))
 
@@ -23,7 +21,7 @@ class LockTest(Workspace):
             self.assertIn("Module lock matches", result)
 
     def test_exact_file(self):
-        self.project('manifest = module("app")\n', {})
+        self.project('module("app")\n', {})
         self.check(error="Missing .buckconfig.d/modules.lock")
         original = self.resolve()
         self.assertNotIn("[cells]", original)
@@ -51,8 +49,8 @@ class LockTest(Workspace):
 
     def test_removing_a_dependency(self):
         self.project(
-            'manifest = module("app", dev_deps={"tools": "1"})\n',
-            {"tools@1": dict(self.archive("tools", {"BUCK": ""}), dev_only=True)},
+            'module("app", dev_deps={"tools": "1"})\n',
+            {"tools@1": self.archive("tools", {"BUCK": ""})},
         )
         old = self.resolve()
         self.manifest.write_text(
@@ -71,7 +69,7 @@ class LockTest(Workspace):
 
     def test_effective_config_and_local_override(self):
         self.project(
-            'manifest = module("app", deps={"lib":"1"}, overrides={"lib":{"checkout":"src/lib"}})\n',
+            'module("app", deps={"lib":"1"}, overrides={"lib":{"checkout":"src/lib"}})\n',
             {"lib@1": {}},
         )
         original = self.resolve()
@@ -104,7 +102,7 @@ class LockTest(Workspace):
 
     def test_external_settings(self):
         self.project(
-            'manifest = module("app", deps={"archive":"1", "repo":"1", "sha256repo":"1"})\n',
+            'module("app", deps={"archive":"1", "repo":"1", "sha256repo":"1"})\n',
             {
                 "archive@1": {"url": "https://example.org/lib.tar", "sha256": "a" * 64},
                 "repo@1": {"git": "https://example.org/repo.git", "commit": "b" * 40},
@@ -128,7 +126,7 @@ class LockTest(Workspace):
         self.check()
 
     def test_no_implicit_owner(self):
-        self.project('manifest = module("app", deps={"lib":"1"})\n', {})
+        self.project('module("app", deps={"lib":"1"})\n', {})
         with (self.root / ".buckconfig").open("a") as config:
             config.write("\n[buckmod]\nowner = org\n")
         (self.root / "records.json").write_text(json.dumps({"org/lib@1": {}}))
@@ -136,7 +134,7 @@ class LockTest(Workspace):
 
     def test_single_pass_import(self):
         self.project(
-            'manifest = module("app", deps={"api":"org/api@1"}, overrides={"org/base":"2"})\n',
+            'module("app", deps={"api":"org/api@1"}, overrides={"org/base":"2"})\n',
             {},
         )
         records = self.root / "records.json"
@@ -158,8 +156,8 @@ class LockTest(Workspace):
     def test_development_alias_is_private(self):
         entry = {"url": "https://example.org/tool.tar", "sha256": "c" * 64}
         self.project(
-            'manifest = module("lib", dev_deps={"runner":"org/tool@1"})\n',
-            {"org/tool@1": dict(entry, dev_only=True)},
+            'module("lib", dev_deps={"runner":"org/tool@1"})\n',
+            {"org/tool@1": entry},
         )
         data = self.resolve()
         self.assertNotIn("runner", data.splitlines()[1])
@@ -171,8 +169,7 @@ class LockTest(Workspace):
         lib.mkdir(parents=True)
         (lib / "modules.lock").write_text(data)
         self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module", "local")\n'
-            'manifest = module("app", deps={"api":local("vendor/lib", package="lib")})\n'
+            'module("app", deps={"api":local("vendor/lib", package="lib")})\n'
         )
         self.run_mod("resolve")
         self.check()
@@ -183,37 +180,18 @@ class LockTest(Workspace):
         index = {"org/p11@1": release}
         for i in reversed(range(11)):
             index[f"org/p{i}@1"] = dict(release, deps={"next": f"org/p{i + 1}@1"})
-        self.project('manifest = module("app", deps={"first":"org/p0@1"})\n', index)
+        self.project('module("app", deps={"first":"org/p0@1"})\n', index)
         self.assertIn("org/p11@1", self.resolve())
         self.manifest.write_text(self.manifest.read_text().replace("p0@", "p1@"))
         index["org/p0@1"] = dict(release, sha256="a" * 64)
         (self.root / "records.json").write_text(json.dumps(index))
         self.assertNotIn("org/p0@1", self.resolve())
 
-    def test_toolchain_callback_change(self):
-        self.project(
-            'load("@buckmod//:defs.bzl", "toolchain")\n'
-            'load("//:plan.bzl", "plan")\n'
-            'manifest = module("app", toolchains=[toolchain("rules", "1", implementation=plan)])\n',
-            {"rules@1": dict(self.archive("rules", {"BUCK": ""}), toolchain="cxx")},
-        )
-        callback = self.root / "plan.bzl"
-        plan = 'def plan(ctx):\n    return struct(profiles={}, artifacts={}, options={"linkage":"static"})\n'
-        callback.write_text(plan)
-        original = self.resolve()
-        callback.write_text(plan + "\n")
-        self.check()
-        callback.write_text(plan.replace("static", "shared"))
-        self.check(error="[buckmod_toolchain_cxx] options")
-        self.assertEqual(self.lock.read_text(), original)
-        self.assertIn('"linkage":"shared"', self.resolve())
-        self.check()
-
     def test_import_and_replay(self):
         release = {"url": "https://example.org/library.tar", "sha256": "a" * 64}
         self.project(
-            'manifest = module("app", deps={"api":"org/api@1"}, dev_deps={"tool":"1"})\n',
-            {"org/api@1": release, "tool@1": dict(release, dev_only=True)},
+            'module("app", deps={"api":"org/api@1"}, dev_deps={"tool":"1"})\n',
+            {"org/api@1": release, "tool@1": release},
         )
         original = self.resolve()
         self.assertNotIn("\nformat =", original)
@@ -237,8 +215,26 @@ class LockTest(Workspace):
         self.assertEqual(self.lock.read_text(), original)
         self.lock.write_text(original.replace(private, "# buckmod.records {}"))
         self.check(error="requires tool@1")
-        self.lock.write_text(original.replace('"dev_only":true', '"dev_only":false'))
+        self.lock.write_text(
+            original.replace(private, private.replace("a" * 64, "b" * 64))
+        )
         self.check(error="[buckmod] inputs")
+
+    def test_public_dependency_shared_with_development_tools(self):
+        release = {"url": "https://example.org/library.tar", "sha256": "c" * 64}
+        self.project(
+            'module("app", deps={"api":"org/api@1"}, dev_deps={"test":"org/tool@1"})\n',
+            {
+                "org/api@1": dict(release, deps={"runner": "org/tool@1"}),
+                "org/tool@1": release,
+            },
+        )
+        public, private = self.resolve().splitlines()[1:3]
+        package = json.loads(public.removeprefix("# buckmod.package "))
+        self.assertEqual(package["public"]["deps"], {"api": "org/api@1"})
+        self.assertEqual(package["registry"]["org/tool@1"], release)
+        self.assertEqual(private, "# buckmod.records {}")
+        self.check()
 
     def test_diamond_update(self):
         def pair(version):
@@ -248,7 +244,7 @@ class LockTest(Workspace):
             } | {f"common@{version}": {}}
 
         self.project(
-            'manifest = module("app", deps={"left":"1", "right":"1"}, '
+            'module("app", deps={"left":"1", "right":"1"}, '
             'overrides={"left":{"checkout":"l"}, "right":{"checkout":"r"}, "common":{"checkout":"c"}})\n',
             pair("1"),
         )

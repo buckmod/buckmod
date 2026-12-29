@@ -1,5 +1,0 @@
-{
-  "rules_cppm": "buckmod/rules_cppm@0.9.3",
-  "rules_cpp_toolchain": "buckmod/rules_cpp_toolchain@0.1.2",
-  "cpp_devtools": "buckmod/cpp_devtools@0.1.3"
-}
