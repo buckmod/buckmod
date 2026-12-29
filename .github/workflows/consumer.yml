@@ -82,28 +82,28 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/rules_cppm
-          ref: 40b9c945b66ed7292545b870376eab2890f07030
+          ref: 99a9030ab06b0ecfdd9a5570ea40f8f23b3efee3
           path: rules_cppm
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/rules_cpp_toolchain
-          ref: 16ddf271d8061e4b60c2cc29d39e5f2dfb2ef4ca
+          ref: f5b92f3ed9c3f73540cf42bc67313718a6a6ab34
           path: rules_cpp_toolchain
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/cpp_devtools
-          ref: 0460a0f5e97ce7a9fe26615d6a1a781acb0778f9
+          ref: 5c6595aaa5cf3c745846f5bc95b869222341665c
           path: cpp_devtools
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buck2-cpp-starter
-          ref: ${{ vars.STARTER_TEST_REF || 'main' }}
+          ref: d38f3616fc476af986c98c337fc1bab564dd18a2
           path: buck2-cpp-starter
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
