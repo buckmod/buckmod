@@ -25,9 +25,7 @@ repository name form a lowercase package identity. For `acme/log`, the
 repository root must be a Buck2 cell with a manifest like this one.
 
 ```python
-load("@buckmod//:defs.bzl", "module")
-
-manifest = module(
+module(
     "log",
     version = "1.2.0",
     deps = {"fmt": "acme/fmt@1.0.0"},
@@ -47,8 +45,7 @@ the snapshot. The publisher never evaluates package Starlark.
 Use a full selector for every published dependency, including packages
 from the same owner. In `acme/log`, write `{"fmt": "acme/fmt@1.0.0"}`.
 The key `fmt` is a local alias. The public lock must carry that exact
-release and its transitive records. Development dependencies, overrides
-and root registrations stay local.
+release and its transitive records. Development dependencies and overrides stay local.
 
 Install the following workflow as `.github/workflows/publish.yml`.
 Replace `BUCKMOD_COMMIT` with the reviewed full commit containing the
@@ -160,8 +157,7 @@ record contract in the resolver, publisher and Registry Worker.
 ```
 
 See [resolution](resolution.md) for dependency, alias and visibility rules.
-Toolchain inputs use [artifact release records](toolchains.md) keyed by the
-component and release. Their binaries can remain on the original server.
+The [workspace](toolchains.md) selects its own compiler and runtime artifacts.
 
 ## Prepare a private static catalog
 
@@ -172,8 +168,8 @@ an existing archive with `url`, `sha256` and optional `strip_prefix`.
 For a Git source, omit `path` or set it to `"."` to publish the repository
 root. Use a relative subdirectory such as `"rules"` to publish only that
 tree. The selected directory must be a Buck2 cell root. Published metadata
-supplies direct dependencies, platform bindings and any root-only role.
-
+supplies direct dependencies and platform bindings. Each consumer decides
+whether to expose a dependency to downstream projects.
 
 Set `"manifest": true` alongside a pinned Git source to derive the public
 contract from its committed lock. The publisher validates the module name
@@ -236,11 +232,10 @@ cargo build --locked --manifest-path cli/Cargo.toml
 python3 cli/tests/test_cli.py -v
 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_GCC=1 python3 -m unittest discover -v -s registry/tests
-BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py -v
 ```
 
-Check out `buck2-cpp-starter` alongside the three rule repositories.
+Check out `buck2-cpp-starter`, `rules_cpp_toolchain` and `cpp_devtools` together.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The CLI tests exercise invalid pointers
@@ -249,8 +244,6 @@ against a loopback server, record archive requests and repeat queries
 with the server stopped.
 
 The GCC option tests a compiler switch with the existing lock.
-The R2 option downloads the pinned Linux
-x86-64 compiler and checks the compilation database for its path.
 The SDK option runs a native x86-64 generator for an ARM64 target and
 builds an `import std` consumer for all five prebuilt profiles.
 It checks the ELF architecture with GNU `readelf`, verifies that Clang

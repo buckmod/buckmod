@@ -23,24 +23,20 @@ The destination directory supplies the module name. Pass
 `--data project_name=calc` to choose another. For a manual review use
 `--skip-tasks` instead of `--trust`, inspect the files and run the
 two setup commands yourself. On Linux, append
-`-c rules_cppm.compiler=gcc` to run or test with GCC.
+`-c cxx.compiler=gcc` to run or test with GCC.
 
-For a reproducible starting point, pass `--vcs-ref v0.5.1` before the
-template URL. This tag pins `2026-12-15-clangup.3` for Linux x86-64,
-Linux ARM64 and macOS ARM64. Check `.copier-answers.yml` for the template
-revision and `./buck2 --version` for the running client.
-
-The launcher pins Buck2 and its bundled resolver. The starter declares
-the three rule packages in `MODULE.bzl`. Commit `.copier-answers.yml`, the
+The launcher selects Buck2, its bundled Prelude and the resolver. The
+starter declares its toolchain rules and developer tools as `dev_deps`
+in `MODULE.bzl`. Commit `.copier-answers.yml`, the
 launcher, configuration, manifest and
 `.buckconfig.d/modules.lock`. New checkouts build directly. For template
 updates between tags, run `uvx copier update --trust` in a clean Git
 worktree after reviewing the target revision. Check the diff and rerun
 the workspace tests.
 
-Libraries can select `toolchains//:asan` to follow the root project's
-address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/toolchains/workspace.bzl)
-exports this alias so dependencies only need access to the shared toolchain.
+The starter owns modifier aliases and chooses the compiler. See
+[workspace toolchains](toolchains.md) for the registration files and the
+platform targets available to libraries.
 
 ## Select developer tools
 
@@ -53,10 +49,11 @@ The native `mod` commands are available even before any provider is selected.
 ## Share a library through Git
 
 Choose a unique `module()` name such as `calc` in the library's
-`MODULE.bzl`. Keep the starter's `package = "buckmod/rules_cppm"` Git pin and
-`platform = ["prelude", "toolchains"]` declaration. The library's `PACKAGE` loads
-`@toolchains//:config.bzl` before it checks whether this is the root.
-Only the consuming root registers toolchains and developer tools.
+`MODULE.bzl`. The platform defaults expose `prelude` and `toolchains`.
+The library's `PACKAGE` loads only local configuration data and Prelude.
+The root project chooses the toolchains and developer tools. Check
+`./buck2 targets calc//...` in a separate consumer to catch unguarded
+loads of the producer's development dependencies.
 Commit the library after resolving and checking its lock.
 
 Add the following entry inside the consumer's `deps` dictionary. Use the
@@ -82,26 +79,23 @@ or pass `--registry URL` to each import. The endpoint belongs to the client.
 The root manifest selects packages by `owner/package@version`.
 
 Use `buckmod add` for a literal entry in `deps` or `dev_deps`. For a
-shared version file or toolchain registration, edit the declaration and
-run `buckmod sync`. Both paths verify the catalog and pass it to the
+computed selector, edit its binding in `MODULE.bzl` and run `buckmod sync`. Both paths verify the catalog and pass it to the
 bundled resolver. The lock retains the records needed to replay that
 selection. The first build can still fetch archives from their source URLs.
 
-To switch a fresh starter to the official C++ packages, run these commands
-from a reviewed Buckmod checkout.
-The [example manifest](../examples/registry/MODULE.bzl) and
-[version list](../examples/registry/versions.json) then select the published
-modules, toolchain and developer tools.
+When a registry serves the versions in the [example manifest](../examples/registry/MODULE.bzl),
+run these commands from
+a Buckmod checkout to switch a fresh starter to that registry.
 
 ```sh
-cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
+cp examples/registry/MODULE.bzl ../demo/
 buckmod -C ../demo sync
 (cd ../demo && ./buck2 mod check && ./buck2 mod graph && ./buck2 run //app:app)
 ```
 
 The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
-Commit the updated manifest, version list and lock.
+Commit the updated manifest and lock.
 
 ## Update a project
 
@@ -113,7 +107,7 @@ Choose the input you want to change. Run these commands in the project.
 | Buck2, Prelude and the resolver | Replace the [DotSlash launcher](https://github.com/buckmod/clangup/blob/main/docs/toolchains.md#installing-host-build-tools) and check `./buck2 mod --help`. |
 | Git entry in `deps` or `dev_deps` | Pass a full commit to `buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `buckmod outdated`. |
 | Literal registry versions | Inspect `buckmod outdated` and preview `buckmod update --dry-run`. Run `buckmod update` to review and accept. |
-| Shared `versions.json` or toolchain registration | Edit the source of the value. For missing registry records, run `buckmod sync`. |
+| Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `buckmod sync`. |
 
 The [editor](cli.md) resolves and checks accepted edits. After changing
 the launcher or editing direct sources by hand, run `./buck2 mod resolve`
@@ -143,39 +137,25 @@ cd ../demo
 Run `./buck2 mod check` in CI before any lock generation so stale
 settings fail the check. Use the same configuration overrides as the build.
 
-The starter includes `buck/clangup.bzl` from its pinned toolchain revision.
-The root loads it before package cells are available. When updating the
-toolchain, review the adapter at the same revision and update both together.
-On Linux x86-64 the [compiler example](../examples/registry/clangup.bzl)
-pins Clang from R2 and uses host libraries. To try it with a catalog
-that includes the requested Clang record, use the example as `MODULE.bzl`,
-keep `versions.json` and repeat the import. With the starter's default
-registration, select an installed GCC in `.buckconfig.local`.
+The starter uses an installed compiler by default. To select GCC, set the
+following in `.buckconfig.local`.
 
 ```ini
-[rules_cppm]
+[cxx]
 compiler = gcc
 ```
 
 ## Build for Linux with a pinned SDK
 
-Git workspaces can supply [explicit clangup release records](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources)
-and keep their Git rule pins. The examples in this section use the
-registry client to import both package versions and SDK metadata.
-Set `REGISTRY_URL` to a catalog containing those records. A registry can
-serve the three rules packages without any SDK records. In that case use
-the direct release converter with the starter's Git pins.
-
-On a Linux x86-64 glibc host, install the [SDK declaration](../examples/registry/linux-sdk.bzl)
-in the local example. It pairs the Clang 23.1.8 compiler with target
-libc++ binaries, matching sources and five sysroots. Resolve once and
-select a profile on each build. Run these commands from the Buckmod
-checkout with a registry serving the requested releases.
+The root project chooses [SDK profiles](toolchains.md#use-direct-sources).
+For a Linux x86-64 host, start in the Buckmod checkout with sibling
+`rules_cpp_toolchain` and `demo` checkouts. Generate the pins, review them
+and commit them with the selected profiles.
 
 ```sh
-cp examples/registry/versions.json ../demo/
-cp examples/registry/linux-sdk.bzl ../demo/MODULE.bzl
-buckmod -C ../demo sync --registry "$REGISTRY_URL"
+python3 ../rules_cpp_toolchain/tools/clangup_index.py \
+  clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1 > ../demo/buck/pins.json
+cp examples/registry/linux-sdk.bzl ../demo/buck/sdk.bzl
 cd ../demo
 ./buck2 mod check
 ./buck2 run //app:app
@@ -203,7 +183,7 @@ root `.buckconfig` or `.buckconfig.local` so that the generator runs on
 the host even with `-m arm`. A single matching profile is selected automatically.
 
 ```ini
-[rules_cppm]
+[cxx]
 host_sdk = host
 ```
 

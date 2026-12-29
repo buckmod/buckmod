@@ -9,7 +9,7 @@ build rules and toolchains for the entire graph.
 ## Package identity and local names
 
 ```python
-manifest = module(
+module(
     "app",
     deps = {"fmt": "acme/fmt@1", "other": "vendor/fmt@2"},
     overrides = {"acme/fmt": local("checkout")},
@@ -33,17 +33,23 @@ alias or the full identity. A local alias never supplies the owner. A bare
 version selects a separate flat catalog key, so `"fmt": "1"` cannot satisfy
 `acme/fmt@1`. Use the full selector even for sibling repositories.
 
-The same selectors work in `dev_deps` and toolchain registrations.
-Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.2")` or pass
-`rules = "buckmod/rules_cpp_toolchain@0.1.2"` to the clangup toolchain helper.
-The toolchain role still selects the workspace alias such as `cxx_rules`.
+The same selectors work in `dev_deps`. The consuming root selects its own development tools.
 
 ## Root declaration
 
-```python
-load("@buckmod//:defs.bzl", "checkout", "module")
+The resolver must be able to read `MODULE.bzl` before any dependency cells
+exist. Buck2 evaluates this file in a dedicated Starlark environment. It
+provides standard Starlark expressions and five constructors, `module`,
+`git`, `archive`, `local` and `checkout`. Bind shared values to names and finish
+with one direct `module(...)` call. Keep constructor names reserved.
 
-manifest = module(
+The evaluator has no Buck configuration, file operations, Prelude or loader.
+It rejects `load()`, function definitions and lambdas. A declaration cannot
+choose its dependencies by consulting the previous cell graph. Put build
+configuration and platform selection in the project's build files.
+
+```python
+module(
     name = "app",
     deps = {"client": "1", "wire": "codec@3.1", "server": "2"},
     dev_deps = {"test_runner": "1"},
@@ -54,9 +60,6 @@ manifest = module(
 * `deps` and `dev_deps` contribute direct root requirements. Only the root
   contributes development dependencies. A library's own tests must keep
   unavailable labels out of rules it declares in a consuming workspace.
-* [`toolchains`](toolchains.md) registers one implementation for each
-  requested role. The root selects the implementation and its version.
-  Each rule module resolves its ordinary dependencies through the same graph.
 * A string in `overrides` selects one registry version for all callers. A [source override](#source-dependencies) replaces
   both the release and its metadata.
   The root takes responsibility for compatibility.
@@ -69,8 +72,8 @@ manifest = module(
   `["buckmod", "prelude", "toolchains"]`.
 
 A Git library's public lock record determines its direct dependencies and
-`platform` imports. In a C++ starter, [declare both platform cells](toolchains.md#share-a-library-through-git)
-so that its `PACKAGE` can load the consuming toolchain. The consuming
+`platform` imports. By default these include `prelude` and `toolchains`.
+A C++ library uses them to load the consuming project's configuration. The consuming
 root owns the launcher, BXL aliases and selected compiler.
 
 A registry maps `owner/package@version` to a release record. Its optional
@@ -80,13 +83,10 @@ Declare the names used in explicit loads and default attributes. A macro
 passing a label string to a rule also needs that name to be visible at the
 call site.
 
-A record marked `"toolchain": "cxx"` requires an explicit root registration.
-A record marked `"dev_only": true` can only be a direct root development
-dependency. Both restrictions also apply to local paths.
-Records with `artifacts` supply toolchain inputs. The resolver rejects attempts
-to import them as source cells. The root owns `toolchains`,
-`dev_deps`, `overrides` and `bootstrap`. Omit these fields from published
-module records.
+The consumer chooses the scope of each dependency. If a package is both
+a development tool and a dependency of a public library, Buckmod resolves one
+version and keeps the library's edge in the public lock. The root owns
+`dev_deps`, `overrides` and `bootstrap`. Omit these fields from published records.
 
 An HTTP record supplies `url` and `sha256`. The digest has 64 lowercase
 hexadecimal digits and covers the downloaded bytes. Use a stable HTTP or
@@ -113,13 +113,11 @@ a registry URL affects the Rust client's downloads and creates no cell.
 
 ## Source dependencies
 
-Each value in `deps`, `dev_deps`, or a toolchain registration
+Each value in `deps` or `dev_deps`
 selects a source or requests an exact version. The root can mix them.
 
 ```python
-load("@buckmod//:defs.bzl", "archive", "git", "local", "module")
-
-manifest = module(
+module(
     "app",
     deps = {
         "client": git("https://example.org/client.git", commit = "0123456789abcdef0123456789abcdef01234567"),
@@ -141,9 +139,7 @@ the producer lock after changing its public declaration. For example, a library
 can declare its own remote pin.
 
 ```python
-load("@buckmod//:defs.bzl", "archive", "module")
-
-manifest = module(
+module(
     "client",
     version = "2",
     deps = {"codec": archive("https://example.org/codec.tar.gz", sha256 = "a" * 64)},
@@ -152,9 +148,7 @@ manifest = module(
 ```
 
 Buckmod reads the public name, optional version, dependencies, aliases,
-platform imports and role. Only the root chooses development dependencies,
-toolchain registrations and overrides. Declare a development tool with
-`dev_only = True` and a compiler package with `toolchain_role = "cxx"`.
+and platform imports. Only the root selects development dependencies and overrides.
 
 Use `package` on `git`, `archive` or `local` to bind the source to a
 specific identity. For example, `"format": local("vendor/fmt", package = "acme/fmt")`
@@ -212,15 +206,15 @@ whose keys are exact identities.
 
 Run `buckmod sync` to import a verified catalog, or pass a project-relative
 file with `./buck2 mod resolve --records records.json`. Supply all required
-transitive releases and SDK records in that file. The resolver looks up
+transitive releases in that file. The resolver looks up
 exact keys during one evaluation. It checks the selected records against
 locks from the workspace and its dependencies. A conflict for a required
 key aborts resolution. An existing lock can still supply a withdrawn key.
 
 A library may override a dependency locally while consumers need its
 declared version. The public graph follows the original declarations.
-The workspace graph follows root policy and includes development tools
-and SDKs. Both projections use the same release lookup.
+The workspace graph follows root policy and includes development tools.
+Both projections use the same release lookup.
 Unrelated releases leave the project lock unchanged. Removing the final use of a record prunes it.
 Adding that dependency back may require another explicit import.
 
@@ -235,73 +229,85 @@ belongs to the import and publication process.
 ## Lock verification
 
 Run `./buck2 mod check` to check the root workspace.
-Buckmod evaluates the manifest, exact records and toolchain callbacks to derive
+Buckmod evaluates the manifest and exact records to derive
 the same settings as `:resolve`. It checks the following views of that selection.
 
 | View | What the check catches |
 | --- | --- |
-| Effective configuration | Missing or changed versions, mappings, strict mode, source pins, toolchain roles, artifacts and ordered SDK profiles. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
+| Effective configuration | Missing or changed versions, mappings, strict mode and source pins. It also catches unexpected archive prefixes, Git object formats and external sources for local overrides. |
 | Buck2 cell table | Missing or conflicting canonical cell paths and leftover `.buckmod/<name>` mounts. The bootstrap cell `buckmod` can use this layout. Keep independent project cells outside it. |
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
 
 [BXL aliases](../README.md#bxl-aliases) use the consuming root's configuration.
 A producer's private tools and aliases stay in its own workspace.
 
-Buck2 tracks the lock with `ctx.fs.read_text`. This works before loading
-the root package or configuring an execution platform. A source dependency
-can change a local helper without changing its public requirements. Regenerate
-the producer lock first so a consumer sees any resulting dependency changes.
+The `inputs` digest covers the declaration, exact release metadata and
+producer records, including requests masked by an override. Editing ordinary
+library source files leaves the selection unchanged. When the checker reports
+a section and key, inspect overrides in `.buckconfig.local`, `--config-file` and
+`-c`. A line number identifies the first file difference.
 
-The `inputs` field summarizes root declarations,
-toolchain registrations and arguments, exact release metadata and source
-overrides. It includes the public records read from source trees, even
-when a root override masks a changed version request. Editing ordinary
-files in a local tree leaves the lock valid. Buck2 tracks those files
-and loaded Starlark helpers separately. A change to a local helper can
-alter the resolved graph while `inputs` stays the same. The checker always
-uses the resolved settings and the full file. It never treats a matching
-`inputs` digest as proof that the lock is current.
+## Inspect the installed selection
 
-When the checker reports a section and key, inspect overrides in
-`.buckconfig.local`, `--config-file` and `-c`. A line number identifies
-the first file difference. Run `./buck2 mod resolve` to replace the whole
-lock atomically. A failed resolution leaves the old file intact.
-If malformed configuration prevents Buck2 from starting,
-move the broken lock outside `.buckconfig.d` first. The bootstrap cells
-in the project configuration let the resolver start with no lock.
+`./buck2 mod graph` prints the locked workspace graph. Pass a root alias or
+package identity to `./buck2 mod explain NAME` to see its source, requesters,
+visible cells and override status. Both commands read the graph from the
+project lock. They work in a cold checkout with no cached dependencies,
+including when `MODULE.bzl` is missing or contains an error. Use `mod check`
+to check freshness. Checking a source pin can trigger a download.
+
+## Update the lock
+
+`./buck2 mod resolve` takes a workspace writer lock shared by all daemon
+isolation directories. The client snapshots `MODULE.bzl`, the optional
+project-relative `--records` file and the existing lock. It rechecks the
+files before installing the result. If any contents changed, review the
+edits and retry. Keep local producer locks stable while resolving.
+
+The client stages the result outside `.buckconfig.d`, preserves an existing
+lock's permissions and replaces it atomically. Identical output leaves
+the file in place. Direct BXL execution prints the proposed lock.
+
+## Recover a damaged lock
+
+A syntax error in a generated configuration file can prevent daemon startup.
+Restore a known good lock from version control when possible. To keep a
+damaged copy for inspection, run `./buck2 mod recover`. This client-only
+command moves the lock to `modules.lock.bak` at the workspace root. Move
+any earlier backup aside first. Review and remove the backup after recovery.
+
+Restore the saved selection or regenerate it with `./buck2 mod resolve`.
+For registry pins, restore the original exact records with `--records FILE`
+or import available records with `buckmod sync`. A withdrawn record may
+only be available in an older lock. Run `./buck2 mod check` after recovery.
 
 ## Loading boundaries
 
-Buck2 fixes the cell map before BXL executes, and Starlark resolves
-`load()` before calling a macro. Keep root toolchain helpers in the
-bootstrap environment. Use an explicit lock update when adding a cell.
-The native `mod` subcommands invoke the bundled resolver. It reads local
-locks as tracked files. For each direct Git or HTTP pin, including an override,
-`ctx.fs.source_lock` obtains only the lock contents through the external cell
-implementation. The fetch can materialize the full tree, but the resolver
-does not register a new cell or evaluate the producer's manifest. The source
-identity includes the immutable revision or digest and archive prefix.
-The next Buck2 invocation uses the mappings installed by `mod resolve`.
+Buck2 fixes the cell map before BXL executes. The bundled resolver's
+`resolve` and `check` entry points use `ctx.module_sources` to evaluate
+the declaration and read producer locks. Buck2 checks the bundle identity,
+script path and entry point. A local cell with the same label cannot use
+this interface. Ordinary `ctx.fs.read_text` reads a regular file within
+the specified cell.
 
-Other projects read the second line of the lock, a `# buckmod.package`
-JSON record with the schema `buckmod.package/v1`. Its `public` field preserves the original
-requirements, `sources` carries portable transitive pins and their public
-edges, and `registry` carries reachable exact versions. Each source branch
-must supply its own transitive pins. Buckmod merges matching records by
-identity and pin. Two branches may request different revisions of one
-library. The consuming root resolves that conflict with an override.
-A contradictory description of the same pin fails before replacement.
+For each direct Git or archive pin, the external cell implementation can
+materialize the tree. The resolver reads its lock and leaves the producer's
+manifest unevaluated. Local pins read the same file from the checkout.
+The next Buck2 invocation uses the new mappings.
 
-The third line, `# buckmod.records`, stores additional inputs for replay
-at this root. These include development dependencies,
-private selections and SDK release metadata. Public records are reused
-from the second line. Consumers read only the public projection of a
-producer lock. Root-only records are still readable by anyone with the
-source tree, so keep credentials out of both sections.
+The lock header stores three projections.
 
-The client checks for concurrent changes before replacing the lock atomically.
-An identical result preserves the file. Invoking BXL directly prints the
-result and grants no installation permission.
+| Record | Readers and contents |
+| --- | --- |
+| `# buckmod.package` | Consumers read this `buckmod.package/v1` record. It carries public requirements, transitive source pins and reachable registry records. |
+| `# buckmod.records` | The root replays additional release records for its own selection, including development dependencies. |
+| `# buckmod.graph` | The root inspects its selected graph, aliases, sources, visibility and requests offline. |
+
+Each source branch supplies its transitive pins. Buckmod merges matching
+records by identity and pin. The root can override conflicting revisions.
+Contradictory descriptions of the same pin fail before replacement.
+Anyone with the source tree can read all three records. Keep credentials
+out of the lock.
 
 The root controls all generated mappings. Under strict mode a missing or
 empty row grants self access only. A dependency's own `[cell_aliases]`
@@ -315,6 +321,3 @@ Keep application-only imports in files loaded by the application. When
 publishing a library, its `PACKAGE` and `BUCK` files must load successfully
 with only the declared dependencies. Starlark resolves top-level imports
 even when a later function would skip the call.
-
-When a local path already belongs to a managed cell, the client reuses
-that cell for the read.

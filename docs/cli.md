@@ -10,8 +10,8 @@ Buck2 client's bundled resolver selects the graph and generates
 For a Git-based [starter](workspaces.md#create-a-git-workspace), run
 `buckmod outdated --json` to see the pinned commits. Git and archive pins
 need an explicit replacement. Bulk `update` considers literal registry
-versions only. For computed values such as `versions["rules_cppm"]`,
-edit the version file and run `buckmod sync`. For an existing checkout
+versions only. For computed values such as `versions["rules_cpp_toolchain"]`,
+edit the binding in `MODULE.bzl` and run `buckmod sync`. For an existing checkout
 with no dependency changes, use `./buck2 mod check` directly.
 
 ## Review or apply an edit
@@ -50,7 +50,8 @@ If the process is killed between writes, inspect the manifest and run
 
 The following examples use an illustrative `acme` registry namespace.
 The local dependency name defaults to the package's last segment. Use
-`--as` to choose an alias and `--dev` for a root-only dependency.
+`--as` to choose an alias and `--dev` to add the package to `dev_deps`.
+The same package can appear in another project’s public `deps`.
 
 ```sh
 buckmod add acme/log@1.2.0 --as logging
@@ -100,7 +101,7 @@ Buck2 may still fetch external cells.
 ### Import after manual edits
 
 Run `buckmod sync` to import metadata for exact declarations, including
-computed Starlark values and toolchains. It verifies the catalog, passes
+computed Starlark values. It verifies the catalog, passes
 the index to a single `mod resolve --records` invocation and runs `mod check`.
 Only the required records enter the lock. The manifest stays unchanged.
 Use `buckmod sync --snapshot SHA256` for a reviewed archive or
@@ -127,16 +128,15 @@ registry discovery. Each source must supply its own Buckmod lock.
 
 ## Editable Starlark
 
-The editor uses `starlark_syntax` to locate the top-level
-`manifest = module(...)` call and its literal `deps` and `dev_deps`
-dictionaries. It edits source spans and parses the result again. Adding a
-source can also import `git`, `archive` or `local` in the existing Buckmod
-`load`. Removing an entry leaves helper imports and comments in place.
+The editor uses `starlark_syntax` to locate the final `module(...)` call
+and its literal `deps` and `dev_deps` dictionaries. It edits source spans
+and parses the result again. Source constructors are predeclared in
+[the manifest environment](resolution.md#root-declaration).
 
 Keep keys literal and unique across both groups. Computed values such as
 `versions["log"]` are reported as manual and skipped by bulk updates.
 Computed dictionaries and unpacked arguments require a manual edit.
-For shared version files, toolchains, overrides and launcher updates, follow
+For shared bindings, overrides and launcher updates, follow
 [workspace updates](workspaces.md#update-a-project).
 
 ## Test the client

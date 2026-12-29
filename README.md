@@ -38,10 +38,14 @@ and checks the result. Commit the launcher, configuration, manifest and
 | Task | Run from the project root |
 | --- | --- |
 | Verify a checkout in CI | `./buck2 mod check` |
-| Inspect the dependency graph or a selected source | `./buck2 mod graph` or `./buck2 mod explain rules_cppm` |
+| Inspect the locked graph or a selected source offline | `./buck2 mod graph` or `./buck2 mod explain cxx_rules` |
 | Refresh a lock after editing Git or local dependencies | `./buck2 mod resolve` followed by `./buck2 mod check` |
 | Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `buckmod sync` |
 | Inspect compiler and runtime choices in the starter | `./buck2 bxl explain -- --target root//app:app` |
+
+Use `./buck2 mod check` to compare current inputs with the lock. Inspection
+shows the last installed selection even if a new declaration fails. If a
+broken lock blocks startup, see [recovery](docs/resolution.md#recover-a-damaged-lock).
 
 The project launcher provides the `mod` commands. The optional Rust
 client handles registry access and edits. The `bxl explain` alias comes
@@ -67,7 +71,7 @@ buckmod -C ../demo update --dry-run
 
 These examples assume the project is next to the Buckmod checkout.
 Git dependencies appear as `pinned`. To move one, supply its new commit
-with `buckmod -C ../demo update rules_cppm --rev "$COMMIT" --dry-run`.
+with `buckmod -C ../demo update cxx_rules --rev "$COMMIT" --dry-run`.
 Bulk updates select newer stable registry releases.
 
 Use the [Rust client's](docs/cli.md) `add`, `remove` and `update` commands
@@ -118,8 +122,7 @@ To recreate the sample lock from scratch, supply the example records once.
 ## Add Buckmod to a project
 
 Use a Buck2 binary built with the Buckmod bundle. Register the cell in the
-root `.buckconfig` so the resolver can load `root//:MODULE.bzl` before a lock
-exists. The launcher selects both the client and the bundled resolver.
+root `.buckconfig` so a new workspace can resolve its first lock. The launcher selects both the client and the bundled resolver.
 
 ```ini
 [cells]
@@ -146,22 +149,22 @@ The example registers a local execution platform for builds. Buckmod
 reads the lock directly, so verification can run before the project has
 an execution platform or a root package.
 
-Keep the resolver and Prelude mappings in the project. Buckmod generates
-the root and package mappings. With [registered toolchains](docs/toolchains.md)
-it also owns the `toolchains` row. Omit that row from the handwritten
-configuration when registering tools. Strict mode gives any cell missing a
-row access only to itself.
+The project owns mappings for the resolver, Prelude and
+[toolchains](docs/toolchains.md). Buckmod generates the root and package
+mappings. In strict mode a cell missing a row can only access itself.
 
-Create `MODULE.bzl` at the project root. For a local library, use
-`deps = {"calc": local("libs/calc")}` and declare `manifest = module("calc")`
+Create `MODULE.bzl` at the project root. The [manifest evaluator](docs/resolution.md#root-declaration)
+provides `module`, `git`, `archive`, `local` and `checkout`. Put any shared
+values in this file and end it with one `module(...)` call.
+
+For a local library, use
+`deps = {"calc": local("libs/calc")}` and declare `module("calc")`
 in `libs/calc/MODULE.bzl`. Run `./buck2 mod resolve` in the library's
 workspace to generate its public record. For a remote checkout, replace the local value
 with a pinned source. Labels such as `calc//math:math` stay the same.
 
 ```python
-load("@buckmod//:defs.bzl", "archive", "git", "local", "module")
-
-manifest = module(
+module(
     "app",
     deps = {
         "calc": git("https://example.org/calc.git", commit = "0123456789abcdef0123456789abcdef01234567"),
@@ -238,7 +241,7 @@ for diagnostics and recovery.
 See [resolution](docs/resolution.md) for source formats,
 aliases and local development. See
 [workspace toolchains](docs/toolchains.md) for the C++ example, SDK
-publication and the responsibilities of each cell.
+selection and the responsibilities of each cell.
 
 ### Working-tree integration
 
@@ -250,7 +253,7 @@ differ it builds Buck2 with the checkout's resolver. For local testing set
 
 The integration suite checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
-place `buck2-cpp-starter`, `rules_cppm`, `rules_cpp_toolchain` and
+place `buck2-cpp-starter`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
