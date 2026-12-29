@@ -34,12 +34,12 @@ worktree after reviewing the target revision. Check the diff and rerun
 the workspace tests.
 
 Libraries can select `toolchains//:asan` to follow the root project's
-address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/toolchains/workspace.bzl)
+address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/v0.4.0/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
 
 ## Select developer tools
 
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig)
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.4.0/.buckconfig)
 defines short BXL names in `[bxl_aliases]`. Use `./buck2 bxl compdb -- --help`
 to inspect the selected provider. Remove aliases for a deleted tool when
 editing the manifest. The toolchain supplies `explain` independently.

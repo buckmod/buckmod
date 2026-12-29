@@ -4,9 +4,9 @@
   "name": "buck2",
   "platforms": {
     "linux-aarch64": {
-      "size": 35843236,
+      "size": 35776416,
       "hash": "sha256",
-      "digest": "2534183d048ef5fd9a4928c668a26b5ce58803c10f2bdd2f544622b02ffbe5a9",
+      "digest": "9aef3fa9b0acfec30288856eee91bc6eef8f519f7f08a6500ebbad4466a0b6b1",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
@@ -16,9 +16,9 @@
       ]
     },
     "macos-aarch64": {
-      "size": 30955044,
+      "size": 30864216,
       "hash": "sha256",
-      "digest": "fc3fea64fbd746347d20cba778bcde08fb8f6f9b1f80a66d1bee7602f5edd7f7",
+      "digest": "cd4f38fb7d01a0d2ec801bb0234b0f9347d22c7d729cfd12defab2a4d77e22ed",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
@@ -28,9 +28,9 @@
       ]
     },
     "linux-x86_64": {
-      "size": 35792381,
+      "size": 35718751,
       "hash": "sha256",
-      "digest": "0ee1a8253849868e9d2e336e5cffca2ee1ac1558fb2ace8d42668002f2b8e39c",
+      "digest": "056ffaffeb98359098ed4684cd965436ca0703f39c2e0ff1d23ec9e24de8aba6",
       "format": "tar.zst",
       "path": "bin/buck2",
       "providers": [
