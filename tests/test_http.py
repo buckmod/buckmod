@@ -268,9 +268,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         }
         config = self.config(resolver, index)
         (self.root / ".buckconfig").write_text(config)
-        (
-            self.root / "MODULE.bzl"
-        ).write_text("""load("@buckmod//:defs.bzl", "module", "extension")
+        (self.root / "MODULE.bzl").write_text("""load("@buckmod//:defs.bzl", "module")
 
 def _hooks(ctx):
     return {"adapter": "1", "other": "1"}
@@ -278,7 +276,7 @@ def _hooks(ctx):
 manifest = module(
     "demo",
     deps = {"library": "1"},
-    extensions = {"hooks": extension(version="1", implementation=_hooks)},
+    extensions = {"hooks": _hooks},
 )
 """)
         (self.root / "BUCK").write_text('filegroup(name="app",srcs=["library//:data"])')

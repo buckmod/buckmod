@@ -39,7 +39,7 @@ The toolchain role still selects the workspace alias such as `cxx_rules`.
 ## Root declaration
 
 ```python
-load("@buckmod//:defs.bzl", "extension", "module")
+load("@buckmod//:defs.bzl", "module")
 load("//tools:tests.bzl", "tests")
 
 manifest = module(
@@ -51,7 +51,7 @@ manifest = module(
     tags = {"testing": "enabled"},
     use_repo = {"testing": ["project_tests"]},
     rename = {"codec": "wire"},
-    extensions = {"testing": extension(version = "1", implementation = tests)},
+    extensions = {"testing": tests},
 )
 ```
 
@@ -69,8 +69,7 @@ manifest = module(
   working tree. The same registry record still determines the dependencies.
   Local content can change independently of the lock. A registry record
   may omit the source fields when the root supplies a local path.
-* `extensions` assigns a function and an explicit version to each hook.
-  Bump the version when changing a local implementation. `tags` holds
+* `extensions` maps hook names to Starlark functions. `tags` holds
   JSON-compatible inputs for the registered hooks.
 * `use_repo` maps each extension name to the list of selected outputs the
   caller imports. `rename` maps a direct or imported name to its local alias.
@@ -258,8 +257,8 @@ the root package or configuring an execution platform. A source dependency
 can change a local helper without changing its public requirements. Regenerate
 the producer lock first so a consumer sees any resulting dependency changes.
 
-The `inputs` field summarizes root declarations, extension versions,
-toolchain revisions and arguments, the resolver pin, exact release metadata and source
+The `inputs` field summarizes root declarations, extension names,
+toolchain registrations and arguments, the resolver pin, exact release metadata and source
 overrides. It includes the public records read from source trees, even
 when a root override masks a changed version request. Editing ordinary
 files in a local tree leaves the lock valid. Buck2 tracks those files
@@ -319,8 +318,9 @@ ordinary external cell mechanism. The same BXL entry then reads the
 producer locks with `ctx.fs.read_text`. It checks the root digest again
 and returns the result. A graph with no source pins completes in one call.
 
-Format 5 retains a `# buckmod.package` JSON record on the second line of
-the native configuration file. Its `public` field preserves the original
+The workspace pins the resolver that renders its native configuration.
+Other projects read the second line of the lock, a `# buckmod.package`
+JSON record with the schema `buckmod.package/v1`. Its `public` field preserves the original
 requirements, `sources` carries portable transitive pins and their public
 edges, and `registry` carries reachable exact versions. Each source branch
 must supply its own transitive pins. Buckmod merges matching records by

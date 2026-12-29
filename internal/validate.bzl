@@ -51,8 +51,6 @@ def check_root(m):
         error = check_deps({tc.name: tc.version}, sources = True, identities = True)
         if error:
             return error
-        if not _token(tc.revision, "+"):
-            return "Expected an explicit toolchain extension revision"
         if tc.name in registrations:
             return "Duplicate toolchain registration: " + tc.name
         if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and tc.name not in m.sources):

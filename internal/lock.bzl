@@ -2,7 +2,6 @@
 
 load(":identity.bzl", "cell")
 
-FORMAT = "5"
 _MOUNT = ".buckmod/"
 
 def _mapping(aliases):
@@ -23,11 +22,12 @@ def external(config, name, entry):
 def sections(manifest, graph, self_alias = False, header = None):
     nodes = graph.nodes
     names = sorted(nodes)
+    sources = {n: nodes[n].public for n in names if nodes[n].public != None}
+    inputs = [manifest.digest, sources, header if header != None else graph.used, graph.explicit]
     result = {
         "buck2": {"strict_cell_mappings": "true"},
         "buckmod": {
-            "format": FORMAT,
-            "inputs": manifest.digest,
+            "inputs": sha256(json.encode(inputs)),
             "toolchains": ",".join(graph.toolchains) or "-",
             "modules": ",".join([cell(n) for n in names]) or "-",
         },
@@ -51,11 +51,8 @@ def sections(manifest, graph, self_alias = False, header = None):
             bindings[role + "_rules"] = name
             result["buckmod_toolchain_" + role] = row | {"module": cell(name)}
         result["cell_mappings"]["toolchains"] = _mapping(bindings)
-    sources = {n: nodes[n].public for n in names if nodes[n].public != None}
     if header != None:
         result["_metadata"] = header
-    inputs = [manifest.digest, sources, header if header != None else graph.used, graph.explicit]
-    result["buckmod"]["inputs"] = sha256(json.encode(inputs))
     remote = [n for n in names if not nodes[n].path]
     if remote:
         result["external_cells"] = {}
@@ -106,7 +103,7 @@ def active_config():
     roles = _names("toolchains")
     keys = {
         "buck2": ["strict_cell_mappings"],
-        "buckmod": ["format", "inputs", "modules", "toolchains"],
+        "buckmod": ["inputs", "modules", "toolchains"],
         "buckmod_versions": names,
         "buckmod_packages": names,
         "cells": names,

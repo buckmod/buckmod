@@ -176,7 +176,7 @@ def _extend(m, release, nodes, records):
             versions = {n: nodes[n].version for n in sorted(nodes)},
             tags = {n: values[key] for n, values in tags.items() if key in values},
         )
-        deps = m.extensions[key].implementation(ctx)
+        deps = m.extensions[key](ctx)
         error = check_deps(deps, sources = True)
         if error:
             return "Extension {}: {}".format(key, error)

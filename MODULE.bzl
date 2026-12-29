@@ -1,11 +1,11 @@
-load("//:defs.bzl", "extension", "module")
+load("//:defs.bzl", "module")
 load("//examples:testing.bzl", "testing")
 
 manifest = module(
     name = "sample",
     bootstrap = ["prelude", "toolchains"],
     deps = {"left": "1", "right": "1"},
-    extensions = {"testing": extension(version = "1", implementation = testing)},
+    extensions = {"testing": testing},
     local_paths = {
         "common": "examples/common",
         "left": "examples/left",

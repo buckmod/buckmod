@@ -6,8 +6,7 @@
 strict_cell_mappings = true
 
 [buckmod]
-format = 5
-inputs = 69b172557266c521175cf19fead45cac2fb6e08c5deb38143f4110e28c9c3f5e
+inputs = 55def7a840ae4346898067c4d39d031e5bf92c39dc9c834af79c70b4f264166c
 toolchains = -
 modules = common,left,project_tests,right
 

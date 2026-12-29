@@ -1,6 +1,6 @@
 """Run with buck2 bxl //tests/resolve.bxl:test."""
 
-load("//:defs.bzl", "archive", "extension", "git", "local", "module", "toolchain")
+load("//:defs.bzl", "archive", "git", "local", "module", "toolchain")
 load("//extensions:clangup.bzl", "clangup", "sdk")
 load("//internal:lock.bzl", "render", "sections")
 load("//internal:resolve.bzl", "resolve")
@@ -74,10 +74,10 @@ def _extensions():
         "app",
         deps = {"lib": "1"},
         tags = {"tests": "dev"},
-        extensions = {"tests": extension(version = "1", implementation = _testing)},
+        extensions = {"tests": _testing},
     )
     _assert_eq(resolve(root, index).nodes.keys(), ["adapter", "framework", "lib"])
-    updated = module("app", deps = root.deps, tags = root.tags, extensions = {"tests": extension(version = "2", implementation = _testing)})
+    updated = module("app", deps = root.deps, tags = root.tags, extensions = {"other": _testing})
     _assert_eq(root.digest != updated.digest, True)
     _reject(module("app", deps = root.deps), index, "unregistered extension")
     index["framework@1"] = _entry(tags = {"tests": "nested"})
@@ -119,7 +119,7 @@ def _sources():
         "app",
         toolchains = [toolchain("compiler", "1")],
         overrides = pins,
-        extensions = {"tools": extension(version = "1", implementation = _tools)},
+        extensions = {"tools": _tools},
         use_repo = {"tools": ["safe"]},
     )
 
@@ -170,7 +170,7 @@ def _tools(_ctx):
     return {"fast": "1", "safe": "1"}
 
 def _imports():
-    exts = {"tools": extension(version = "1", implementation = _tools)}
+    exts = {"tools": _tools}
     m = module(
         "app",
         deps = {"a": "1", "b": "1"},
@@ -267,9 +267,8 @@ def _registrations():
         _reject(m, index | {"lib@1": _entry(platform = [name])}, "Invalid bootstrap")
     for field in ["overrides", "local_paths", "toolchains", "extensions", "bootstrap"]:
         _reject(m, index | {"lib@1": _entry(**{field: {}})}, "Root-only field")
-    ext = extension(version = "1", implementation = _restricted_extension)
-    _reject(module("app", extensions = {"inject": ext}), index, "dev_deps")
-    _reject(module("app", extensions = {"inject": ext}), index | {"tools@1": _entry(toolchain = "cxx")}, "registered by the root")
+    _reject(module("app", extensions = {"inject": _restricted_extension}), index, "dev_deps")
+    _reject(module("app", extensions = {"inject": _restricted_extension}), index | {"tools@1": _entry(toolchain = "cxx")}, "registered by the root")
 
 def _pin(role, **kwargs):
     return {"sdk": dict(role = role, **kwargs), "url": "https://example.org/artifact.tar.zst", "sha256": "1" * 64}

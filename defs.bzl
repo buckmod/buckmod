@@ -17,19 +17,13 @@ def local(path):
     """Read both sources and module metadata from a working tree."""
     return {"path": path}
 
-def toolchain(name, version, *, implementation = None, inputs = {}, revision = "1", releases = None):
+def toolchain(name, version, *, implementation = None, inputs = {}, releases = None):
     """Request a rule package and optionally resolve its artifact inputs."""
     if type(version) == "string" and "@" in version:
         if "/" in name or "/" not in version.partition("@")[0]:
             fail("Use one owner/package identity per toolchain registration")
         name, version = selection(name, version)
-    return struct(name = name, version = version, implementation = implementation, inputs = inputs, revision = revision, releases = releases)
-
-def extension(*, version, implementation):
-    """Register a statically loaded function and its lock input version."""
-    if type(version) != "string" or not version:
-        fail("An extension needs a non-empty version string")
-    return struct(version = version, implementation = implementation)
+    return struct(name = name, version = version, implementation = implementation, inputs = inputs, releases = releases)
 
 def _pin(cell):
     section = "external_cell_" + cell
@@ -83,8 +77,8 @@ def module(
     inputs = struct(
         fields = fields,
         public = public,
-        extensions = {k: extensions[k].version for k in sorted(extensions)},
-        toolchains = [(t.name, t.version, t.revision, t.inputs, t.releases != None) for t in toolchains],
+        extensions = sorted(extensions),
+        toolchains = [(t.name, t.version, t.inputs, t.implementation != None, t.releases != None) for t in toolchains],
         owner = _OWNER,
         resolver = _RESOLVER,
     )

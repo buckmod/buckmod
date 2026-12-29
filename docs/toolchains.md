@@ -228,7 +228,7 @@ its seed. For a source-only profile Buck2 builds the seed first. Switching
 profiles or selecting `-m build_runtime` leaves the lock unchanged.
 
 For another toolchain, supply `toolchain(name, version, implementation = fn,
-inputs = data, revision = "1")`. The root loads the callback before BXL runs.
+inputs = data)`. The root loads the callback before BXL runs.
 It receives `ctx.role`, `ctx.inputs` and a lookup function.
 `ctx.release("clang@23.1.8-1")` returns that release's target map.
 A missing release fails resolution. A missing target within a known
@@ -239,7 +239,8 @@ file remains a project input and the digest covers the queried entries. Return a
 struct with `artifacts` mapping local keys to `(release, target)` pairs,
 `profiles` mapping profile names to JSON values and `options` holding
 constructor arguments. The implementation interprets its own section.
-Bump the revision when changing a local callback.
+After editing the callback, run `./buck2 mod check`. Regenerate the lock
+if the selected artifacts, options or profiles changed.
 
 ## Publish SDK metadata
 

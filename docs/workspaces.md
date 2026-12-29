@@ -89,7 +89,7 @@ resolver and the locked records to replay this choice. Fetching a package
 archive for the first build still requires access to its source URL.
 
 To switch a fresh starter to the official C++ packages, run these commands
-from a reviewed Buckmod checkout with [format 5 support](resolution.md#replaying-exact-records).
+from a reviewed Buckmod checkout.
 The first command updates the resolver while the project still uses Git
 dependencies. The [example manifest](../examples/registry/MODULE.bzl) and
 [version list](../examples/registry/versions.json) then select the published
@@ -122,16 +122,6 @@ For an audited import, the HTTP client also accepts `--snapshot SHA256`
 alongside the URL. The digest identifies the download only. The client
 restores the previous lock and any edited pin if verification fails.
 Keep builds idle during an update and review the resulting diff.
-
-### Upgrade an existing registry workspace
-
-Use a resolver commit with format 5 support. Remove the generated
-`.buckconfig.d/registry` fragment and change `buckmod = root,registry`
-to `buckmod = root` in `.buckconfig.d/buckmod`. Set the new resolver
-commit in that same file. Remove any explicit `registry` bootstrap import
-from the manifest. If the old lock still names that cell in a mapping,
-move the lock outside `.buckconfig.d` before invoking Buck2. Reimport the
-records using the command above. Review and commit the changes together.
 
 ## Build a locked project
 

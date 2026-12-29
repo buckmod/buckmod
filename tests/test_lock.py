@@ -10,7 +10,7 @@ class LockTest(Workspace):
         self.lock = self.root / ".buckconfig.d/modules.lock"
         self.manifest = self.root / "MODULE.bzl"
         self.manifest.write_text(
-            'load("@buckmod//:defs.bzl", "module", "extension")\n' + declaration
+            'load("@buckmod//:defs.bzl", "module")\n' + declaration
         )
         (self.root / "BUCK").touch()
         (self.root / ".buckconfig").write_text(self.config(self.resolver(), index))
@@ -131,7 +131,7 @@ class LockTest(Workspace):
         self.project(
             'load("//:extension.bzl", "hook")\n'
             'manifest = module("app", local_paths={"adapter":"local"}, '
-            'extensions={"hook":extension(version="1", implementation=hook)}, '
+            'extensions={"hook":hook}, '
             'use_repo={"hook":["adapter"]})\n',
             {"adapter@1": {}, "adapter@2": {}},
         )
@@ -149,6 +149,25 @@ class LockTest(Workspace):
         self.assertNotIn("adapter@1", updated)
         self.check()
 
+    def test_toolchain_callback_change(self):
+        self.project(
+            'load("@buckmod//:defs.bzl", "toolchain")\n'
+            'load("//:plan.bzl", "plan")\n'
+            'manifest = module("app", toolchains=[toolchain("rules", "1", implementation=plan)])\n',
+            {"rules@1": dict(self.archive("rules", {"BUCK": ""}), toolchain="cxx")},
+        )
+        callback = self.root / "plan.bzl"
+        plan = 'def plan(ctx):\n    return struct(profiles={}, artifacts={}, options={"linkage":"static"})\n'
+        callback.write_text(plan)
+        original = self.resolve()
+        callback.write_text(plan + "\n")
+        self.check()
+        callback.write_text(plan.replace("static", "shared"))
+        self.check(error="[buckmod_toolchain_cxx] options")
+        self.assertEqual(self.lock.read_text(), original)
+        self.assertIn('"linkage":"shared"', self.resolve())
+        self.check()
+
     def test_import_and_replay(self):
         release = {"url": "https://example.org/library.tar", "sha256": "a" * 64}
         self.project(
@@ -156,7 +175,7 @@ class LockTest(Workspace):
             {"org/api@1": release, "tool@1": dict(release, dev_only=True)},
         )
         original = self.resolve()
-        self.assertIn("format = 5", original)
+        self.assertNotIn("\nformat =", original)
         public, private = original.splitlines()[1:3]
         self.assertIn("org/api@1", public)
         self.assertNotIn("tool@1", public)
