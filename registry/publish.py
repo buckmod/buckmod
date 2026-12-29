@@ -3,89 +3,34 @@
 
 import argparse
 import graphlib
-import hashlib
-import io
 import os
 import re
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from registry.metadata import project_manifests, verify_snapshots
-from registry.protocol import (
-    ROOT,
-    encode,
-    endpoint,
-    load,
-    pointer,
-    snapshot_digest,
-    snapshot_key,
-    token,
-    unpack_index,
-)
+from registry import ROOT, digest, encode, load, token
+from registry.archive import checkout, pack
+from registry.metadata import read_package, validate, verify_snapshots
 
 
-def checkout(sources, source):
-    """Read only committed files. A dirty checkout must not change a release."""
-    required = {"repo", "commit"}
-    if source.keys() != required and (source.keys() != required | {"path"}):
-        raise ValueError(f"unexpected Git source fields {sorted(source)}")
-    repo = sources / token(source["repo"])
-    commit = source["commit"]
-    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
-        raise ValueError(f"expected a full commit for {repo.name}")
-    if source.get("path", ".") == ".":
-        tree = commit
-    else:
-        path = source["path"]
-        if not isinstance(path, str):
-            raise ValueError("expected a Git source path")
-        for part in path.split("/"):
-            token(part)
-        tree = f"{commit}:{path}"
-    raw = subprocess.check_output(
-        [
-            "git",
-            "-C",
-            repo,
-            "-c",
-            "tar.umask=0022",
-            "archive",
-            "--format=tar",
-            tree,
-            "--",
-        ]
-    )
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
-        for entry in archive:
-            if entry.isdir():
-                continue
-            if not entry.isfile():
-                raise ValueError(f"unsupported entry in {repo.name}: {entry.name}")
-            files[entry.name] = (
-                archive.extractfile(entry).read(),
-                entry.mode & 0o111 != 0,
+def endpoint(base):
+    base = base.rstrip("/")
+    parsed = urlsplit(base)
+    if not (
+        re.fullmatch(r"[a-zA-Z0-9._:/+~-]+", base)
+        and parsed.hostname
+        and (
+            parsed.scheme == "https"
+            or (
+                parsed.scheme == "http"
+                and parsed.hostname in ("127.0.0.1", "localhost")
             )
-    if not files:
-        raise ValueError(f"empty release {repo.name} {tree}")
-    return files
-
-
-def pack(files):
-    """Normalize timestamps, permissions and ordering for reproducible pins."""
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, (data, executable) in sorted(files.items()):
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            info.mode = 0o755 if executable else 0o644
-            tar.addfile(info, io.BytesIO(data))
-    # Use the same encoder on publisher and mirror hosts. Python builds may
-    # link different zlib implementations and emit different gzip headers.
-    return subprocess.check_output(["gzip", "-n", "-9", "-c"], input=buf.getvalue())
+        )
+    ):
+        raise ValueError("use HTTPS or a loopback registry")
+    return base
 
 
 def publish_file(path, data):
@@ -111,8 +56,7 @@ def validate_pin(pin):
             token(part)
 
 
-def validate_catalog(index, native):
-    snapshots = project_manifests(index, native)
+def validate_catalog(index, snapshots):
     # Different versions of a package can belong to unrelated application graphs.
     edges = graphlib.TopologicalSorter()
     for owner, entry in index.items():
@@ -151,22 +95,14 @@ def check_releases(history, candidate):
                 )
 
 
-def history_for(output):
-    ledger = output / "history.json"
-    if ledger.is_file():
-        return load(ledger)
-    if not (output / "latest.json").exists():
-        return {}
-    # Seed a local publisher that already has a distribution tree.
-    digest = snapshot_digest(load(output / "latest.json"))
-    data = (output / snapshot_key(digest)).read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError("corrupt previous snapshot")
-    return unpack_index(data)
-
-
 def publish(root, sources, output, base_url):
     base_url = endpoint(base_url)
+    ledger = output / "history.json"
+    if not ledger.exists() and (output / "latest.json").exists():
+        raise ValueError(
+            "missing history.json. Restore the version history before publishing"
+        )
+    history = load(ledger) if ledger.exists() else {}
     if not (root / "modules").is_dir() and not (root / "artifacts").is_dir():
         raise ValueError(
             "expected a registry data directory containing modules/ or artifacts/"
@@ -174,7 +110,7 @@ def publish(root, sources, output, base_url):
 
     def archive(prefix, files):
         data = pack(files)
-        sha = hashlib.sha256(data).hexdigest()
+        sha = digest(data)
         key = f"{prefix}/{sha}.tar.gz"
         path = output / key
         if path.exists():
@@ -185,7 +121,7 @@ def publish(root, sources, output, base_url):
         return {"url": f"{base_url}/{key}", "sha256": sha}
 
     index = {}
-    native = {}
+    snapshots = {}
     modules = root / "modules"
     for path in sorted(
         [*modules.glob("*/*/metadata.json"), *modules.glob("*/*/*/metadata.json")]
@@ -201,13 +137,9 @@ def publish(root, sources, output, base_url):
             raise ValueError(
                 f"{path}: manifest packages require a Git source and no duplicate fields"
             )
-        if not entry.keys() <= {
-            "deps",
-            "dev_only",
-            "platform",
-            "toolchain",
-        }:
-            raise ValueError(f"unexpected module fields in {path}")
+        key = f"{name}@{version}"
+        if not project:
+            validate(key, entry)
         if "url" in source:
             if source.keys() - {"url", "sha256", "strip_prefix"}:
                 raise ValueError(f"unexpected archive source fields in {path}")
@@ -216,11 +148,9 @@ def publish(root, sources, output, base_url):
         else:
             files = checkout(sources, source)
             if project:
-                if "MODULE.bzl" not in files:
-                    raise ValueError(f"{path}: missing MODULE.bzl")
-                native[f"{name}@{version}"] = files
+                entry, snapshots[key] = read_package(key, files)
             pin = archive(f"modules/{name}", files)
-        index[f"{name}@{version}"] = entry | pin
+        index[key] = entry | pin
     for path in sorted((root / "artifacts").glob("*.json")):
         for key, entry in load(path).items():
             if key in index or not entry.get("artifacts"):
@@ -228,12 +158,11 @@ def publish(root, sources, output, base_url):
             for pin in entry["artifacts"].values():
                 validate_pin(pin)
             index[key] = entry
-    validate_catalog(index, native)
-    history = history_for(output)
+    validate_catalog(index, snapshots)
     check_releases(history, index)
     snapshot = archive("snapshots", {"index.json": (encode(index), False)})
-    release = pointer(snapshot["sha256"])
-    publish_file(output / "history.json", encode(history | index))
+    release = {"schema": "buckmod.registry/v1", "sha256": snapshot["sha256"]}
+    publish_file(ledger, encode(history | index))
     publish_file(output / "latest.json", encode(release))
     return release
 

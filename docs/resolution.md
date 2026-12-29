@@ -108,6 +108,8 @@ Versions also allow a plus sign after the first character. Each version
 is an opaque exact identifier. Local paths use the same name syntax for
 each component. Choose unique paths and avoid existing cell roots. The
 resolver reserves the bootstrap names and standard Prelude aliases.
+The name `registry` is available as an ordinary dependency alias. Selecting
+a registry URL affects the Rust client's downloads and creates no cell.
 
 ## Source dependencies
 

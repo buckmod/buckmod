@@ -1,10 +1,17 @@
 # Registry transport and publication
 
-The Buck2 binary includes the resolver. The import client selects the registry. The resolver
-is executable Starlark selected by the project. A registry serves
-package metadata over HTTP. A private registry can publish its own
-catalog and refer to upstream archives. The
-[official registry](https://github.com/buckmod/registry) is one deployment.
+A registry serves package records and archives over HTTP. The Rust client
+fetches and verifies the index. Buck2's bundled resolver selects the exact
+records the workspace needs and writes them to the lock.
+
+Choose a publishing workflow based on who controls the catalog.
+
+* For the [official registry](https://github.com/buckmod/registry), package
+  owners publish from GitHub Actions. The Worker controls publication,
+  withdrawal, restoration and rollback.
+* For a [private static catalog](#prepare-a-private-static-catalog), a single
+  publisher generates a directory. Serve it directly or deploy it with your
+  own hosting tools. Archive URLs can point to upstream releases.
 
 ## Publish from GitHub
 
@@ -85,7 +92,8 @@ A change to the commit, archive or public metadata requires a new version.
 
 Dispatch the workflow from `main` with `withdraw` or `restore`, an exact
 version and a reason to change discovery. Withdraw dependents first.
-The registry retains prior snapshots and their bytes. Existing locks retain the records they selected. A withdrawal affects discovery.
+Withdrawal removes a version from the current index. The registry keeps
+earlier snapshots and package archives available to locked workspaces.
 To stop using a release, change the project declaration and regenerate the lock.
 
 ## Discovery and identity
@@ -96,10 +104,9 @@ query string or fragment. A static file server is sufficient.
 
 | Object relative to the base | Contents | Reader |
 |---|---|---|
-| `latest.json` | Current snapshot pointer | Explicit bootstrap or refresh |
-| `snapshots/<sha256>.tar.gz` | Immutable archive with one file, `index.json` | Import client |
+| `latest.json` | Current snapshot pointer | Rust client during refresh |
+| `snapshots/<sha256>.tar.gz` | Immutable archive with one file, `index.json` | Rust client |
 | `modules/<owner>/<package>/<sha256>.tar.gz` | Optional package archive | Buck2 on first use |
-| `history.json` | Reserved version records | Static publisher only |
 
 The pointer has exactly two fields. The digest covers the compressed
 snapshot bytes. Use 64 lowercase hexadecimal digits.
@@ -111,17 +118,15 @@ snapshot bytes. Use 64 lowercase hexadecimal digits.
 }
 ```
 
-The [client](../cli/src/registry.rs) derives the snapshot URL from the
-base and digest. It rejects duplicate keys, unknown schemas and extra
-fields. An explicit `--snapshot` bypasses `latest.json`. The client checks
-the archive digest before updating the project. Review the endpoint and
-snapshot before accepting new packages. Package archives can contain
-executable build rules.
+The [Rust client](../cli/src/registry.rs) derives the snapshot URL from
+the base and digest. It rejects duplicate keys, unknown pointer schemas
+and extra pointer fields. An explicit `--snapshot` bypasses `latest.json`.
+Review the endpoint and snapshot before accepting new packages. Package
+archives can contain executable build rules.
 
-The snapshot is a transfer format between the server and the import client.
-The client checks the compressed digest before reading the single regular
-`index.json` member. It limits both the download and decompressed archive
-to 64 MiB. It passes the verified index to `mod resolve --records`
+The client limits both the download and the decompressed archive to 64 MiB.
+It verifies the compressed digest before reading the single regular
+`index.json` member, then passes the verified index to `mod resolve --records`
 once. The resolver selects the records to keep. The CLI checks the
 resulting lock and removes the temporary file. The project stores the
 [exact records needed for replay](resolution.md#replaying-exact-records).
@@ -198,22 +203,24 @@ roles and cycles. It emits package archives, the snapshot and the version
 history, then replaces `latest.json`. Configure the server to revalidate
 the pointer and retain immutable objects for locked projects.
 
-## Static release history
+## Deploy a static catalog
 
-Keep `history.json` with the distribution tree. It records the first resolved
-record for each `name@version`, including artifact metadata, aliases, roles
-and dependencies. The publisher compares complete records before promoting
-a candidate. A removed version remains reserved. Changing a digest, a
-source URL or the dependency contract requires a new version. Republishing
-an identical record is safe. Retain the immutable archives for locked
-consumers even when a version leaves the current snapshot.
+Keep `history.json` in the publisher's output directory and back it up.
+It records the first published definition of each version, including
+versions removed from the current index. A snapshot only lists the
+currently available versions. If the directory contains `latest.json` but
+the history is missing, publication stops. Restore the ledger from backup
+before retrying. Clients only need the public files listed above.
 
-The [promotion helper](../registry/promote.py) takes a storage adapter
-with `read(key)` and `write(key, content, immutable)`. Serialize writers.
-The helper checks the deployed history, verifies immutable objects through
-the public route, persists the merged history and moves discovery last.
-To roll back, supply an earlier snapshot digest. The helper verifies
-existing objects and preserves reserved versions.
+Use one writer per catalog. To change a digest, URL or dependency contract,
+publish a new version. Republishing an identical record is safe.
+
+1. Generate the catalog using the existing output directory.
+2. Upload new package archives and snapshots. Keep existing immutable files
+   available for consumers with older locks.
+3. Verify the uploaded files at the public URL and replace `latest.json`
+   last. To roll back discovery, point it at an earlier snapshot and keep
+   the complete version history.
 
 ## Test
 
@@ -222,6 +229,7 @@ Run these commands in Buckmod. The static tests use pinned fixtures under
 
 ```sh
 cargo build --locked --manifest-path cli/Cargo.toml
+python3 cli/tests/test_cli.py -v
 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_GCC=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
@@ -231,10 +239,13 @@ BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py
 Check out `buck2-cpp-starter` alongside the three rule repositories.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
-target from a second workspace. The snapshot tests start a temporary
-loopback server, record archive requests and repeat queries with the
-server stopped. The GCC option tests a compiler
-switch with the existing lock. The R2 option downloads the pinned Linux
+target from a second workspace. The CLI tests exercise invalid pointers
+and archives through the Rust client. The static tests run `buckmod sync`
+against a loopback server, record archive requests and repeat queries
+with the server stopped.
+
+The GCC option tests a compiler switch with the existing lock.
+The R2 option downloads the pinned Linux
 x86-64 compiler and checks the compilation database for its path.
 The SDK option runs a native x86-64 generator for an ARM64 target and
 builds an `import std` consumer for all five prebuilt profiles.

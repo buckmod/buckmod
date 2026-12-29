@@ -37,7 +37,6 @@ class Sync(test_registry.Workspace):
         lock = (cfg / "modules.lock").read_text()
         settings = configparser.ConfigParser(interpolation=None)
         settings.read([self.project / ".buckconfig", cfg / "modules.lock"])
-        self.assertNotIn("registry", settings["cells"])
         self.assertEqual(
             dict(settings["external_cells"]),
             {
@@ -55,7 +54,6 @@ class Sync(test_registry.Workspace):
         self.buck("mod", "resolve")
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
         graph = self.buck("mod", "graph")
-        self.assertNotIn("registry@", graph)
         self.assertIn("toolchain cxx -> buckmod/rules_cpp_toolchain@git.", graph)
         self.assertTrue(self.buck("bxl", "compdb", "--", "--target", "root//app:app"))
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
@@ -205,15 +203,10 @@ class Sync(test_registry.Workspace):
         self.addCleanup(self.buck, "kill")
         self.registry_workspace(self.project)
         lib = self.project / "lib"
-        lib.mkdir()
-        (lib / "MODULE.bzl").write_text(
+        self.local_library(
+            lib,
             'load("@buckmod//:defs.bzl", "module")\n'
-            'manifest = module("lib", platform = ["prelude", "toolchains"])\n'
-        )
-        (lib / ".buckconfig.d").mkdir()
-        (lib / ".buckconfig.d/modules.lock").write_text(
-            '# generated\n# buckmod.package {"schema":"buckmod.package/v1","name":"lib",'
-            '"public":{"platform":["prelude","toolchains"]},"sources":[],"registry":{}}\n'
+            'manifest = module("lib", platform = ["prelude", "toolchains"])\n',
         )
         (lib / "BUCK").write_text(
             'genrule(name = "mode", out = "mode", cmd = select({'
@@ -242,7 +235,6 @@ class Sync(test_registry.Workspace):
         self.project = self.work / "project"
         self.addCleanup(self.buck, "kill")
         digest = self.registry_workspace(self.project)
-        cfg = self.project / ".buckconfig.d"
         snapshot = self.dist / "snapshots" / (digest + ".tar.gz")
         requests.clear()
         self.assertEqual(sync(self.project, self.origin, snapshot=digest), digest)
@@ -285,8 +277,6 @@ class Sync(test_registry.Workspace):
             sync(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
         # A conflicting configuration must roll back the lock.
-        cfg = lock.parent
-        self.assertFalse((cfg / "registry").exists())
         local = self.project / ".buckconfig.local"
         local.write_text("[buckmod]\ninputs = stale\n")
         module.write_text(
@@ -298,7 +288,6 @@ class Sync(test_registry.Workspace):
             sync(self.project, self.origin)
         local.unlink()
         self.assertEqual(lock.read_bytes(), before)
-        self.assertFalse((cfg / "registry").exists())
         module.write_text(
             original.replace(
                 'deps = {"rules_cppm"', 'deps = {"demo_lib":"1", "rules_cppm"'

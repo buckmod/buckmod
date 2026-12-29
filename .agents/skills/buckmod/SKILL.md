@@ -121,8 +121,10 @@ and follow the rules-cppm skill for module builds and developer tools.
 For a private catalog follow [the protocol](../../../docs/registry.md).
 Run `python3 -m registry.publish DATA --sources .. --output dist` from
 Buckmod. Use the public `--base-url` for shared hosting. Serve `dist` at
-that same URL. Publish immutable package archives and snapshots before
-updating `latest.json`. A loopback URL only works on the serving machine.
+that same URL. Keep `history.json` with the publisher and back it up. Use one
+writer and upload immutable package archives and snapshots before updating
+`latest.json`. Verify discovery with `buckmod sync --registry URL` in a consumer
+workspace. A loopback URL only works on the serving machine.
 The [official registry](https://github.com/buckmod/registry) admits GitHub
 namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
 `wire//:codec`. Key overrides by `acme/codec`.

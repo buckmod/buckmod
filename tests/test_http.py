@@ -107,6 +107,22 @@ target_platform_detector_spec = target://...->prelude//platforms:default
 
 
 class RegistryTest(Workspace):
+    def test_registry_is_an_ordinary_dependency(self):
+        entry = self.archive("lib", {"BUCK": 'filegroup(name="lib", srcs=[])'})
+        (self.root / ".buckconfig").write_text(self.config({"org/registry@1": entry}))
+        (self.root / "MODULE.bzl").write_text(
+            'load("@buckmod//:defs.bzl", "module")\n'
+            'manifest = module("demo", deps={"registry": "org/registry@1"})\n'
+        )
+        self.run_mod("resolve", "--records", "records.json")
+        self.run_mod("check")
+        self.buck(
+            "build",
+            "registry//:lib",
+            "--target-platforms",
+            "prelude//platforms:default",
+        )
+
     def test_workspace_as_library(self):
         own = self.archive("own", {"config.bzl": 'compiler = "own"\n'})
         other = self.archive("other", {"config.bzl": 'compiler = "consumer"\n'})
@@ -134,7 +150,7 @@ def configure():
 filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             **{
                 f"{name}/BUCK": f'load("@{name}//:hidden.bzl", "value")'
-                for name in ["registry", "buckmod", "cxx_rules", "devtools"]
+                for name in ["buckmod", "cxx_rules", "devtools"]
             },
         }
         # Publish the same development checkout, including the original lock.
@@ -182,7 +198,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             self.requests,
             ["/other.tar.gz", "/lib.tar.gz"],
         )
-        for name in ["registry", "buckmod", "cxx_rules", "devtools"]:
+        for name in ["buckmod", "cxx_rules", "devtools"]:
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
         self.assertIn(
             "root toolchain: cxx",

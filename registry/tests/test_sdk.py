@@ -21,7 +21,7 @@ class SDK(test_registry.Workspace):
         self.addCleanup(self.buck, "kill")
         self.cfg = self.project / ".buckconfig.d"
         self.cfg.mkdir()
-        self.install(self.cfg, self.publish())
+        test_registry.sync(self.project, self.origin, self.publish()["sha256"])
         (self.project / ".buckconfig.local").write_text(
             "[rules_cppm]\nhost_sdk = host\n"
         )
@@ -50,8 +50,6 @@ class SDK(test_registry.Workspace):
         self.assertNotIn(b"libcxx@", public)
         self.assertIn(b"libcxx@23.1.8-1", private)
         self.assertNotIn(b"/snapshots/", expected)
-        self.assertNotIn(b"external_cell_registry", expected)
-        self.assertFalse((self.cfg / "registry").exists())
         shutil.rmtree(self.dist / "snapshots")
         (self.dist / "latest.json").unlink()
         self.buck("mod", "resolve")
@@ -115,7 +113,7 @@ class SDK(test_registry.Workspace):
         ]:
             file.write_text(original.replace(old, new))
             with self.assertRaisesRegex(AssertionError, msg):
-                self.buck("bxl", "buckmod//mod.bxl:resolve")
+                self.buck("mod", "resolve")
 
     @unittest.skipUnless(
         os.getenv("BUCKMOD_TEST_SDK"),

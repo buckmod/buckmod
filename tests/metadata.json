@@ -1,6 +1,6 @@
 [
   {"name": "public alias", "valid": true, "entry": {"deps": {"wire": "other/codec@1"}}},
-  {"name": "old command prefix", "valid": true, "entry": {"deps": {"_cmd_local": "other/codec@1"}}},
+  {"name": "registry alias", "valid": true, "entry": {"deps": {"registry": "other/codec@1"}}},
   {"name": "cell prefix", "valid": false, "entry": {"deps": {"_bmr_local": "other/codec@1"}}},
   {"name": "reserved", "valid": false, "entry": {"deps": {"prelude": "other/codec@1"}}},
   {"name": "implicit owner", "valid": false, "entry": {"deps": {"wire": "1"}}},

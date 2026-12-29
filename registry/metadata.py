@@ -3,13 +3,12 @@
 import json
 import re
 
-from registry.protocol import unique
+from registry import unique
 
 MARK = b"# buckmod.package "
 LOCK = ".buckconfig.d/modules.lock"
 RESERVED = {
     "buckmod",
-    "registry",
     "root",
     "none",
     "prelude",
@@ -58,8 +57,9 @@ def validate(key, entry):
         alias(entry["toolchain"])
         if entry.get("dev_only"):
             raise ValueError("Expected a distinct toolchain role")
-    if "dev_deps" in entry or "rename" in entry:
-        raise ValueError("unexpected public field")
+    unknown = entry.keys() - {"deps", "platform", "dev_only", "toolchain"}
+    if unknown:
+        raise ValueError(f"{key}: unexpected module fields {sorted(unknown)}")
     if not isinstance(entry.get("deps", {}), dict):
         raise ValueError("Invalid deps")  # noqa: TRY004 - malformed release record
     for dep, spec in entry.get("deps", {}).items():
@@ -88,7 +88,10 @@ def validate(key, entry):
         raise ValueError("Invalid bootstrap cell")
 
 
-def package(key, files):
+def read_package(key, files):
+    """Return the module declaration and its exact public dependency records."""
+    if "MODULE.bzl" not in files:
+        raise ValueError(f"{key}: missing MODULE.bzl")
     if LOCK not in files:
         raise ValueError(f"{key}: missing {LOCK}")
     lines = files[LOCK][0].split(b"\n", 2)
@@ -108,29 +111,8 @@ def package(key, files):
         raise ValueError(f"{key}: publish only registry dependencies")
     entry = dict(doc["public"])
     del entry["version"]
-    if entry.keys() - {
-        "deps",
-        "platform",
-        "dev_only",
-        "toolchain",
-    }:
-        raise ValueError(f"{key}: unexpected public field")
     validate(key, entry)
     return entry, doc["registry"]
-
-
-def project_manifests(index, native):
-    snapshots = {}
-    for key, files in native.items():
-        metadata, snapshots[key] = package(key, files)
-        if metadata.keys() & index[key].keys():
-            raise ValueError("public metadata conflicts with source pin")
-        index[key].update(metadata)
-    for key, entry in index.items():
-        if "artifacts" in entry:
-            continue
-        validate(key, entry)
-    return snapshots
 
 
 def verify_snapshots(index, snapshots):

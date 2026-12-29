@@ -14,8 +14,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from registry.protocol import ROOT, load, snapshot_key
-from registry.publish import checkout, publish
+from registry import ROOT, load
+from registry.archive import checkout
+from registry.publish import publish
 
 DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT / "registry/tests/fixtures")).resolve()
 EXAMPLES = ROOT / "examples/registry"
@@ -51,14 +52,32 @@ class Workspace(unittest.TestCase):
 
         self.starter = self.sources / "buck2-cpp-starter"
 
+    def workspace(self, project):
+        project.mkdir(parents=True, exist_ok=True)
+        for filename in (".buckconfig", "buck2"):
+            shutil.copy2(self.starter / filename, project / filename)
+        if os.getenv("BUCK2"):
+            (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
+        return project
+
+    def local_library(self, dest, manifest):
+        # Resolve in a separate root before the checkout joins the consumer tree.
+        source = self.workspace(self.work / "producer")
+        (source / "MODULE.bzl").write_text(manifest)
+        try:
+            subprocess.run(["./buck2", "mod", "resolve"], cwd=source, check=True)
+        finally:
+            subprocess.run(["./buck2", "kill"], cwd=source, check=False)
+        (dest / ".buckconfig.d").mkdir(parents=True)
+        for path in ("MODULE.bzl", ".buckconfig.d/modules.lock"):
+            shutil.copyfile(source / path, dest / path)
+
     def copy_project(self, project, *, catalog=True):
-        # Use the same files as a generated project, excluding local build state.
+        self.workspace(project)
         for name in (
-            ".buckconfig",
             ".clang-format",
             ".clang-tidy",
             ".gitignore",
-            "buck2",
             "BUCK",
             "PACKAGE",
             "app",
@@ -69,10 +88,7 @@ class Workspace(unittest.TestCase):
             if path.is_dir():
                 shutil.copytree(path, project / name)
             else:
-                project.mkdir(exist_ok=True)
                 shutil.copy2(path, project / name)
-        if os.getenv("BUCK2"):
-            (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
         if catalog:
             shutil.copyfile(EXAMPLES / "MODULE.bzl", project / "MODULE.bzl")
             (project / "versions.json").write_text(json.dumps(VERSIONS))
@@ -87,15 +103,11 @@ class Workspace(unittest.TestCase):
                 manifest.replace('"buck2-cpp-starter",', '"demo",')
             )
 
-    def install(self, cfg, release):
-        sync(cfg.parent, self.origin, release["sha256"])
-        self.assertFalse((cfg / "registry").exists())
-
     def publish(self, root=DATA):
         return publish(root, self.sources, self.dist, self.origin)
 
     def index(self, pins):
-        path = self.dist / snapshot_key(pins["sha256"])
+        path = self.dist / f"snapshots/{pins['sha256']}.tar.gz"
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), pins["sha256"])
         with tarfile.open(path) as archive:
             self.assertEqual(archive.getnames(), ["index.json"])
@@ -159,6 +171,9 @@ class Registry(Workspace):
     def test_snapshot(self):
         first = self.publish()
         index = self.index(first)
+        self.assertEqual(
+            first, {"schema": "buckmod.registry/v1", "sha256": first["sha256"]}
+        )
         self.assertEqual(load(self.dist / "latest.json"), first)
         self.assertEqual(index[STARTER["rules_cpp_toolchain"]]["toolchain"], "cxx")
         self.assertTrue(index[STARTER["cpp_devtools"]]["dev_only"])
@@ -189,24 +204,6 @@ class Registry(Workspace):
             with self.assertRaisesRegex(ValueError, dep):
                 self.publish(alternate)
             self.assertEqual(load(self.dist / "latest.json"), second)
-
-    def test_snapshot_has_no_resolver(self):
-        self.serve()
-        self.project = self.work / "moved"
-        self.copy_project(self.project)
-        self.addCleanup(self.buck, "kill")
-
-        pins = self.publish()
-        self.assertEqual(set(pins), {"schema", "sha256"})
-        self.assertFalse((self.dist / "bootstrap").exists())
-        self.assertFalse((self.dist / "pairs").exists())
-        cfg = self.project / ".buckconfig.d"
-        cfg.mkdir()
-        self.install(cfg, pins)
-        self.buck("mod", "resolve")
-        self.buck("mod", "check")
-        self.assertIn("rules_cppm", self.buck("mod", "graph"))
-        self.assertIn("rules_cppm", self.buck("mod", "explain", "rules_cppm"))
 
     def test_native_metadata(self):
         self.publish()
@@ -257,7 +254,7 @@ class Registry(Workspace):
             ("invalid", {"platform": ["registry"]}, "bootstrap cell"),
             (
                 "invalid",
-                {"deps": {"base": "1"}, "use_repo": {"hook": ["base"]}},
+                {"deps": {"base": "1"}, "unknown": True},
                 "unexpected module fields",
             ),
         ]:
@@ -282,8 +279,14 @@ class Registry(Workspace):
         record = {"source": source}
         path.write_text(json.dumps(record))
         pins = self.publish(candidate)
-        (self.dist / "history.json").unlink()
-        self.assertEqual(self.publish(candidate), pins)
+        ledger = self.dist / "history.json"
+        history = ledger.read_bytes()
+        ledger.unlink()
+        with self.assertRaisesRegex(ValueError, "missing history.json"):
+            self.publish(candidate)
+        self.assertEqual(load(self.dist / "latest.json"), pins)
+        self.assertFalse(ledger.exists())
+        ledger.write_bytes(history)
         path.unlink()
         removed = self.publish(candidate)
         for field, change in [
@@ -305,7 +308,7 @@ class Registry(Workspace):
 
     def test_archive_integrity(self):
         pins = self.publish()
-        path = self.dist / snapshot_key(pins["sha256"])
+        path = self.dist / f"snapshots/{pins['sha256']}.tar.gz"
         path.write_bytes(b"damaged")
         with self.assertRaisesRegex(ValueError, "corrupt immutable archive"):
             self.publish()
@@ -320,11 +323,7 @@ class Registry(Workspace):
         library = sources / "calc"
         self.copy_project(library)
         self.project = library
-        cfg = library / ".buckconfig.d"
-        cfg.mkdir()
-        self.install(cfg, self.publish())
-        (cfg / "modules.lock").write_text(self.buck("bxl", "buckmod//mod.bxl:resolve"))
-        self.buck("bxl", "buckmod//mod.bxl:check")
+        sync(library, self.origin, self.publish()["sha256"])
         self.buck("kill")
 
         def git(*args):
@@ -380,10 +379,8 @@ class Registry(Workspace):
         )
         app = self.project / "app/BUCK"
         app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
-        self.install(cfg, pins)
-        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
-        self.assertNotIn("cpp_devtools", lock)
-        (cfg / "modules.lock").write_text(lock)
+        sync(self.project, self.origin, pins["sha256"])
+        self.assertNotIn("cpp_devtools", (cfg / "modules.lock").read_text())
         requests.clear()
         self.buck("run", "//app:app")
         self.assertIn(urlsplit(index["calc@1"]["url"]).path, requests)
@@ -405,14 +402,12 @@ class Registry(Workspace):
         configs.mkdir()
         self.addCleanup(self.buck, "kill")
         self.assertIn("resolve", self.buck("mod", "--help"))
-        self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
         self.assertEqual(requests, [])
-        self.install(configs, pins)
-        self.assertNotRegex(self.buck("--help"), r"(?m)^  cpp\s")
+        sync(self.project, self.origin, pins["sha256"])
         lock = (configs / "modules.lock").read_text()
         self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
-        self.assertCountEqual(requests, ["/" + snapshot_key(pins["sha256"])])
+        self.assertCountEqual(requests, [f"/snapshots/{pins['sha256']}.tar.gz"])
         requests.clear()
         self.buck("bxl", "compdb", "--", "--help")
         # BXL loads the selected function and its provider definitions to render help.

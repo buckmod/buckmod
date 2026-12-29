@@ -3,7 +3,7 @@
 load(":identity.bzl", "qualified", "selection")
 
 _ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-_RESERVED = ["root", "buckmod", "registry", "prelude", "toolchains", "none", "config", "ovr_config", "fbcode", "fbcode_macros", "fbsource", "buck"]
+_RESERVED = ["root", "buckmod", "prelude", "toolchains", "none", "config", "ovr_config", "fbcode", "fbcode_macros", "fbsource", "buck"]
 
 def _allowed(s, alphabet):
     for c in s.elems():
@@ -171,10 +171,10 @@ def bind_imports(owner, deps, platform):
     if "/" in owner:
         # A published cell can refer to itself using its source repository name.
         own = owner.split("/")[-1]
-        if own not in _RESERVED and not own.startswith("_bmr_"):
+        if _alias(own):
             aliases[own] = owner
     for local in sorted(deps):
-        if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_"):
+        if not _alias(local) or local == owner:
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:
             return "Duplicate dependency alias: " + local

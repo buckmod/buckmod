@@ -5,7 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from registry.protocol import load, token
+from registry import load, token
 
 
 def fetch(data, dest, origin):

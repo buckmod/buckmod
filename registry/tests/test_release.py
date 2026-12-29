@@ -4,10 +4,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from registry.metadata import package, verify_snapshots
-from registry.protocol import digest
-from registry.release import Client
-from registry.transport import USER_AGENT
+from registry import digest
+from registry.metadata import read_package, verify_snapshots
+from registry.release import USER_AGENT, Client, prepare_files
 
 
 class Release(unittest.TestCase):
@@ -23,7 +22,11 @@ class Release(unittest.TestCase):
                 ),
             }
 
-        self.assertEqual(package("owner/lib@1", files(record)), ({}, {}))
+        self.assertEqual(read_package("owner/lib@1", files(record)), ({}, {}))
+        data, entry = prepare_files(files(record), "owner/lib", "1")
+        self.assertEqual(entry, {"sha256": digest(data)})
+        with self.assertRaisesRegex(ValueError, "missing MODULE.bzl"):
+            read_package("owner/lib@1", {})
         for invalid in (
             record.replace(b'"version":"1"', b'"version":"1","deps":{"leaf":"1"}'),
             record.replace(b'"version":"1"', b'"version":"1","tags":{}'),
@@ -32,7 +35,7 @@ class Release(unittest.TestCase):
             record.replace(b'"sources":[]', b'"sources":[{}]'),
         ):
             with self.assertRaises(ValueError):
-                package("owner/lib@1", files(invalid))
+                read_package("owner/lib@1", files(invalid))
 
     def test_registry_closure(self):
         leaf = {"sha256": "a" * 64, "url": "https://example.org/leaf"}

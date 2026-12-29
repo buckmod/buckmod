@@ -9,11 +9,11 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from registry.metadata import project_manifests
-from registry.protocol import digest, encode, token
-from registry.publish import checkout, pack
-from registry.transport import USER_AGENT
+from registry import digest, encode, token
+from registry.archive import checkout, pack
+from registry.metadata import read_package
 
+USER_AGENT = "Buckmod/1 (registry client)"
 ORIGIN = "https://registry.buckmod.dev"
 
 
@@ -46,15 +46,9 @@ def prepare(repo, package, version, commit):
 def prepare_files(files, package, version):
     owner, _, name = package.partition("/")
     key = f"{token(owner)}/{token(name)}@{token(version)}"
-    if "MODULE.bzl" not in files:
-        raise ValueError("missing MODULE.bzl")
+    entry, _ = read_package(key, files)
     data = pack(files)
-    sha = digest(data)
-    index = {key: {"url": f"{ORIGIN}/modules/{package}/{sha}.tar.gz", "sha256": sha}}
-    project_manifests(index, {key: files})
-    entry = index[key]
-    entry.pop("url")
-    return data, entry
+    return data, entry | {"sha256": digest(data)}
 
 
 class Client:

@@ -1,21 +1,13 @@
-"""Consumer trust boundaries and independent static registries."""
+"""Validate public metadata and consume independent static registries."""
 
 import json
 
 from test_registry import Workspace, sync
 
+from registry import ROOT, digest
+from registry.archive import pack
 from registry.metadata import validate
-from registry.protocol import (
-    ROOT,
-    digest,
-    discover,
-    encode,
-    endpoint,
-    pointer,
-    snapshot_key,
-    unpack_index,
-)
-from registry.publish import pack, publish
+from registry.publish import endpoint, publish
 
 
 class Protocol(Workspace):
@@ -28,33 +20,7 @@ class Protocol(Workspace):
                     with self.assertRaises(ValueError):
                         validate("org/thing@1", case["entry"])
 
-    def test_record_transport(self):
-        for files in (
-            {"another.json": (b"{}", False)},
-            {"index.json": (b"[]", False)},
-            {"index.json": (b'{"a@1":{}, "a@1":{}}', False)},
-            {"index.json": (b"{}", False), "other": (b"", False)},
-        ):
-            with self.subTest(files=files), self.assertRaises(ValueError):
-                unpack_index(pack(files))
-
-    def test_discovery(self):
-        _, requests = self.serve()
-        self.dist.mkdir()
-        tip = self.dist / "latest.json"
-        for invalid in (
-            {"schema": "unknown", "sha256": "0" * 64},
-            pointer("0" * 64) | {"buckmod": {"url": "https://example.org"}},
-            {"sha256": "0" * 64},
-            {"schema": "buckmod.registry/v1", "sha256": "../invalid"},
-        ):
-            tip.write_bytes(encode(invalid))
-            with self.assertRaises(ValueError):
-                discover(self.origin)
-        tip.write_text('{"sha256":"a","sha256":"b"}')
-        with self.assertRaisesRegex(ValueError, "duplicate"):
-            discover(self.origin)
-        self.assertEqual(set(requests), {"/latest.json"})
+    def test_publisher_endpoint(self):
         for bad in [
             "http://remote.example",
             "file:///tmp/test",
@@ -93,8 +59,6 @@ class Protocol(Workspace):
         base = self.origin + "/acme"
         release = publish(data, self.work / "no-sources", self.dist / "acme", base)
         sha = release["sha256"]
-        self.assertEqual(discover(base + "/")[0], sha)
-        self.assertEqual(requests, ["/acme/latest.json", "/acme/" + snapshot_key(sha)])
         self.project = self.work / "consumer"
         self.addCleanup(self.buck, "kill")
         self.copy_project(self.project, catalog=False)
@@ -104,7 +68,10 @@ class Protocol(Workspace):
         manifest.write_text(
             manifest.read_text().replace("deps = {", 'deps = {"company": "1",', 1)
         )
-        sync(self.project, base, snapshot=sha)
+        self.assertEqual(sync(self.project, base + "/"), sha)
+        self.assertEqual(
+            requests, ["/acme/latest.json", f"/acme/snapshots/{sha}.tar.gz"]
+        )
         self.buck("mod", "check")
         lock = (cfg / "modules.lock").read_text()
         self.assertIn(self.origin + "/company.tar.gz", lock)
@@ -156,14 +123,9 @@ class Protocol(Workspace):
             self.buck("build", alias + "//:id", "--out", str(out))
             self.assertEqual(out.read_text().strip(), owner)
         local = self.project / "checkout"
-        local.mkdir()
-        (local / "MODULE.bzl").write_text(
-            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("fmt", version="2")\n'
-        )
-        (local / ".buckconfig.d").mkdir()
-        (local / ".buckconfig.d/modules.lock").write_text(
-            '# generated\n# buckmod.package {"schema":"buckmod.package/v1","name":"fmt",'
-            '"public":{"version":"2"},"sources":[],"registry":{}}\n'
+        self.local_library(
+            local,
+            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("fmt", version="2")\n',
         )
         (local / "BUCK").write_text(
             'genrule(name="id", out="owner", cmd="echo edited > $OUT", visibility=["PUBLIC"])'

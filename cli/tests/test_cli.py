@@ -15,8 +15,8 @@ sys.path[:0] = [str(CLI.parent), str(CLI.parent / "tests")]
 from test_http import BUCK, Workspace
 from test_sources import LOCK, local, module, record
 
-from registry.protocol import digest, encode, pointer, snapshot_key
-from registry.publish import pack
+from registry import digest, encode
+from registry.archive import pack
 
 
 class CliTest(Workspace):
@@ -64,12 +64,53 @@ class CliTest(Workspace):
             }
             for key, data in entries.items()
         }
-        archive = pack({"index.json": (encode(records), False)})
-        path = self.site / snapshot_key(digest(archive))
+        return self.snapshot({"index.json": (encode(records), False)})
+
+    def snapshot(self, files):
+        archive = pack(files)
+        sha = digest(archive)
+        path = self.site / "snapshots" / f"{sha}.tar.gz"
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(archive)
-        (self.site / "latest.json").write_bytes(encode(pointer(digest(archive))))
+        (self.site / "latest.json").write_bytes(
+            encode({"schema": "buckmod.registry/v1", "sha256": sha})
+        )
         return path
+
+    def test_invalid_pointer(self):
+        tip = self.site / "latest.json"
+        valid = {"schema": "buckmod.registry/v1", "sha256": "0" * 64}
+        for payload, error in [
+            (encode(valid | {"schema": "unknown"}), "invalid registry pointer"),
+            (encode(valid | {"extra": {}}), "unknown field"),
+            (encode({"sha256": "0" * 64}), "missing field"),
+            (encode(valid | {"sha256": "../invalid"}), "invalid snapshot digest"),
+            (b'{"sha256":"a","sha256":"b"}', "duplicate field"),
+        ]:
+            with self.subTest(payload=payload):
+                tip.write_bytes(payload)
+                self.cli("sync", error=error)
+        self.assertEqual(set(self.requests), {"/latest.json"})
+        self.assertFalse(self.lock.exists())
+
+    def test_invalid_archive(self):
+        for files, error in [
+            ({"other": (b"{}", False)}, "expected a regular index.json"),
+            ({"index.json": (b"[]", False)}, "expected a registry object"),
+            (
+                {"index.json": (b'{"a@1":{}, "a@1":{}}', False)},
+                "duplicate registry key",
+            ),
+            (
+                {"index.json": (b"{}", False), "other": (b"", False)},
+                "unexpected registry archive member",
+            ),
+        ]:
+            with self.subTest(files=files):
+                self.snapshot(files)
+                self.cli("sync", error=error)
+        self.assertFalse(self.lock.exists())
+        self.cli("sync", "--offline", error="no cached registry pointer")
 
     def test_one_catalog_input_and_reachable_lock(self):
         self.index(
