@@ -58,35 +58,6 @@ def _cycles():
     _reject(root, {}, "app requires a@1")
     _reject(root, {"a@1": _entry(deps = {"x": "1"})}, "a@1 requires x@1")
 
-def _testing(ctx):
-    _assert_eq(ctx.root, "app")
-    _assert_eq(ctx.versions, {"lib": "1"})
-    _assert_eq(ctx.tags, {"app": "dev", "lib": "inline"})
-    return {"adapter": "1"}
-
-def _extensions():
-    index = {
-        "lib@1": _entry(tags = {"tests": "inline"}),
-        "adapter@1": _entry(deps = {"framework": "1"}),
-        "framework@1": _entry(),
-    }
-    root = module(
-        "app",
-        deps = {"lib": "1"},
-        tags = {"tests": "dev"},
-        extensions = {"tests": _testing},
-    )
-    _assert_eq(resolve(root, index).nodes.keys(), ["adapter", "framework", "lib"])
-    updated = module("app", deps = root.deps, tags = root.tags, extensions = {"other": _testing})
-    _assert_eq(root.digest != updated.digest, True)
-    _reject(module("app", deps = root.deps), index, "unregistered extension")
-    index["framework@1"] = _entry(tags = {"tests": "nested"})
-    _reject(root, index, "adds new tags")
-    index["framework@1"] = _entry(deps = {"lib": "2"})
-    _reject(root, index, "Version conflict")
-    index["framework@1"] = _entry(deps = {"adapter": "1"})
-    _reject(root, index, "Dependency cycle")
-
 def _inputs():
     deps = {"a": "1"}
     root = module("app", deps = deps)
@@ -119,8 +90,7 @@ def _sources():
         "app",
         toolchains = [toolchain("compiler", "1")],
         overrides = pins,
-        extensions = {"tools": _tools},
-        use_repo = {"tools": ["safe"]},
+        deps = {"fast": "1", "safe": "1"},
     )
 
     records = {
@@ -132,7 +102,7 @@ def _sources():
     _assert_eq(config["buckmod_toolchain_cxx"]["version"], "git." + "a" * 64)
     _assert_eq(config["buckmod_versions"]["fast"], "archive." + "b" * 64)
     _assert_eq(config["cells"]["safe"], "src/safe")
-    _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,prelude,safe,toolchains")
+    _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,fast,prelude,safe,toolchains")
     _reject(m, {}, "Missing source record")
     _reject(module("app", overrides = {"_cmd_meta": pins["fast"]}), {}, "reserved")
     _reject(module("app", overrides = pins, local_paths = {"safe": "lib"}), {}, "Conflicting source")
@@ -166,21 +136,11 @@ def _direct():
     _reject(module("app", dev_deps = {"lib": local("../lib")}), {}, "project-relative")
     _reject(module("app", deps = {"lib": {"path": "foo", "git": "bar"}}), {}, "one source")
 
-def _tools(_ctx):
-    return {"fast": "1", "safe": "1"}
-
 def _imports():
-    exts = {"tools": _tools}
-    m = module(
-        "app",
-        deps = {"a": "1", "b": "1"},
-        use_repo = {"tools": ["safe"]},
-        rename = {"safe": "driver"},
-        extensions = exts,
-    )
+    m = module("app", deps = {"a": "1", "b": "1", "safe": "1"}, rename = {"safe": "driver"})
     index = {
-        "a@1": _entry(use_repo = {"tools": ["fast"]}, rename = {"fast": "driver"}),
-        "b@1": _entry(tags = {"tools": True}, platform = ["toolchains"]),
+        "a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "driver"}),
+        "b@1": _entry(platform = ["toolchains"]),
         "fast@1": _entry(),
         "safe@1": _entry(),
     }
@@ -191,18 +151,14 @@ def _imports():
     _assert_eq(rows["b"], "toolchains")
     _assert_eq(rows["safe"], "")
     _assert_eq(graph.nodes["a"].deps, {"fast": "1"})
-    _assert_eq(index["a@1"].get("deps"), None)
+    _assert_eq(index["a@1"]["deps"], {"fast": "1"})
     _assert_eq(_lock(m, graph), _lock(m, resolve(m, index)))
-    _reject(m, index | {"a@1": _entry(use_repo = {"tools": ["other"]})}, "no output")
-    _reject(m, index | {"a@1": _entry(use_repo = {"test": ["fast"]})}, "Unknown extension")
     _reject(m, index | {"a@1": _entry(rename = {"safe": "driver"})}, "undeclared dependency")
     _reject(m, index | {"a@1": _entry(platform = ["root"])}, "Invalid bootstrap")
     _reject(m, index | {"a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "a"})}, "Invalid dependency alias")
     _reject(m, index | {"a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "x,b"})}, "Invalid dependency alias")
     _reject(m, index | {"a@1": _entry(deps = {"fast": "1", "safe": "1"}, rename = {"safe": "fast"})}, "Duplicate dependency alias")
     _reject(m, index | {"fast@1": _entry(deps = {"a": "1"})}, "Dependency cycle")
-    _reject(m, index | {"a@1": _entry(deps = {"fast": "1"}, use_repo = {"tools": ["fast"]})}, "Duplicate dependency")
-    _reject(module("app", use_repo = {"tools": ["missing"]}, extensions = exts), index, "no output")
 
 def _archives():
     m = module("app", deps = {"lib": "1"})
@@ -218,9 +174,6 @@ def _archives():
     _reject(m, {"lib@1": archive | {"sha256": "abcd"}}, "SHA-256")
     for path in ["../lib", "/lib", "lib//foo", ".", "lib/", ""]:
         _reject(m, {"lib@1": archive | {"strip_prefix": path}}, "normalized")
-
-def _restricted_extension(_ctx):
-    return {"tools": "1"}
 
 def _registrations():
     index = {
@@ -265,10 +218,8 @@ def _registrations():
         _reject(m, index | {"lib@1": _entry(deps = {name: "1"})}, "root-only")
     for name in ["buckmod", "registry", "root"]:
         _reject(m, index | {"lib@1": _entry(platform = [name])}, "Invalid bootstrap")
-    for field in ["overrides", "local_paths", "toolchains", "extensions", "bootstrap"]:
+    for field in ["overrides", "local_paths", "toolchains", "bootstrap"]:
         _reject(m, index | {"lib@1": _entry(**{field: {}})}, "Root-only field")
-    _reject(module("app", extensions = {"inject": _restricted_extension}), index, "dev_deps")
-    _reject(module("app", extensions = {"inject": _restricted_extension}), index | {"tools@1": _entry(toolchain = "cxx")}, "registered by the root")
 
 def _pin(role, **kwargs):
     return {"sdk": dict(role = role, **kwargs), "url": "https://example.org/artifact.tar.zst", "sha256": "1" * 64}
@@ -313,7 +264,17 @@ def _sdks():
     _assert_eq(json.decode(row["profiles"]), [])
     _reject(module("app", toolchains = [clangup(targets = targets, **driver)]), index, "require a runtime")
     m = module("app", toolchains = [clangup(targets = targets, **args)])
+    available = {}
+    for _ in range(len(index) + 1):
+        requested = {}
+        probe = resolve(m, available, requested = requested)
+        new = {key: index[key] for key in requested if key not in available}
+        if not new:
+            break
+        available.update(new)
+    _assert_eq(sorted(available), sorted(index))
     config = sections(m, resolve(m, index))
+    _assert_eq(sections(m, probe), config)
     direct = module("app", toolchains = [clangup(targets = targets, releases = index, **args)])
     separate = sections(direct, resolve(direct, {"rules_cpp_toolchain@0.1.0": index["rules_cpp_toolchain@0.1.0"]}))
     _assert_eq(config["buckmod_toolchain_cxx"], separate["buckmod_toolchain_cxx"])
@@ -349,7 +310,7 @@ def _namespaces():
     index = {
         "alpha/fmt@1": _entry(),
         "beta/fmt@1": _entry(),
-        "alpha/log@1": _entry(deps = {"fmt": "1"}),
+        "alpha/log@1": _entry(deps = {"fmt": "alpha/fmt@1"}),
         "gamma/tool@2": _entry(toolchain = "cxx", deps = {"format": "alpha/fmt@1"}),
     }
     root = module("app", deps = {"a": "alpha/fmt@1", "b": "beta/fmt@1", "log": "alpha/log@1"}, toolchains = [toolchain("tool", "gamma/tool@2")])
@@ -361,10 +322,19 @@ def _namespaces():
     _assert_eq(graph.nodes["alpha/log"].aliases["fmt"], "alpha/fmt")
     config = sections(root, graph)
     _assert_eq(config["buckmod_packages"]["_bmr_beta__fmt"], "beta/fmt")
+    mixed = module("app", deps = {"alpha/fmt": local("src"), "log": "alpha/log@1"})
+    pins = {"alpha/fmt": {"name": "alpha/fmt", "public": {"version": "1"}}}
+    selected = resolve(mixed, index, pins)
+    _assert_eq(selected.root["fmt"], "alpha/fmt")
+    _assert_eq(len(selected.nodes["alpha/fmt"].requests), 2)
+    _assert_eq(selected.used.keys(), ["alpha/log@1"])
+    pins["alpha/fmt"]["public"]["version"] = "2"
+    _assert_eq("requires alpha/fmt@1" in resolve(mixed, index, pins), True)
     _assert_eq(config["cell_mappings"]["_bmr_gamma__tool"], "format=_bmr_alpha__fmt,tool=_bmr_gamma__tool")
     _assert_eq(config["buckmod_toolchain_cxx"]["module"], "_bmr_gamma__tool")
     _reject(module("app", deps = {"alias": "alpha/fmt@2", "log": "alpha/log@1"}), index | {"alpha/fmt@2": _entry()}, "Version conflict")
     _reject(module("app", deps = {"alias": "alpha/fmt@1"}), index | {"alpha/fmt@1": _entry(deps = {"f": "alpha/fmt@1"})}, "Dependency cycle")
+    _reject(root, index | {"alpha/log@1": _entry(deps = {"fmt": "1"})}, "owner/package")
     for bad in ["a/b/c@1", "../foo@1", "Bad/foo@2", "org/f@1@2", "org/f@"]:
         if type(resolve(module("app", deps = {"a": bad}), index)) != "string":
             fail("Accepted bad registry identity " + bad)
@@ -375,7 +345,6 @@ def _test(ctx):
     _sdks()
     _diamond()
     _cycles()
-    _extensions()
     _inputs()
     _sources()
     _direct()

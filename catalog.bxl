@@ -2,6 +2,7 @@
 
 def _commands(ctx):
     entries = {
+        "requests": "List exact release keys for import [--records FILE]",
         "resolve": "Resolve dependencies and replace the workspace lock [--records FILE]",
         "check": "Check the lock and effective workspace configuration",
         "graph": "Show the resolved dependency graph",

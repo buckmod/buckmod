@@ -1,6 +1,7 @@
 """Import release records or update the resolver of an existing workspace."""
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -10,12 +11,34 @@ from pathlib import Path
 from registry.protocol import discover, encode
 
 
-def resolve(project, *args):
+def command(project, *args, capture=False):
     launcher = (
         "./buck2" if (project / "buck2").is_file() else os.getenv("BUCK2", "buck2")
     )
-    subprocess.run([launcher, "mod", "resolve", *args], cwd=project, check=True)
-    subprocess.run([launcher, "mod", "check"], cwd=project, check=True)
+    return subprocess.run(
+        [launcher, "mod", *args],
+        cwd=project,
+        check=True,
+        stdout=subprocess.PIPE if capture else None,
+    ).stdout
+
+
+def resolve(project, *args):
+    command(project, "resolve", *args)
+    command(project, "check")
+
+
+def import_records(project, path, index):
+    args = ("--records", str(path.relative_to(project)))
+    records = {}
+    while True:
+        path.write_bytes(encode(records))
+        keys = json.loads(command(project, "requests", *args, capture=True))
+        new = {k: index[k] for k in keys if k not in records and k in index}
+        if not new:
+            break
+        records.update(new)
+    resolve(project, *args)
 
 
 def refresh(project, changes, records=None):
@@ -42,8 +65,7 @@ def refresh(project, changes, records=None):
             if records is None:
                 resolve(project)
             else:
-                candidate.write_bytes(encode(records))
-                resolve(project, "--records", str(candidate.relative_to(project)))
+                import_records(project, candidate, records)
         except BaseException:
             for path, data in previous.items():
                 if data is None:

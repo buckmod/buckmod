@@ -30,7 +30,7 @@ def _command(command):
             fail("Buckmod requires workspace commands v1")
         args = request["argv"]
         extra = {}
-        if command == "resolve" and len(args) == 2 and args[0] == "--records":
+        if command in ["requests", "resolve"] and len(args) == 2 and args[0] == "--records":
             if any([part in ["", ".", ".."] for part in args[1].split("/")]):
                 fail("Expected a project-relative --records path")
             extra = json.decode(ctx.fs.read_text("root//" + args[1]))
@@ -66,6 +66,7 @@ def _command(command):
 
     return bxl_main(impl = impl, cli_args = {"request": cli_args.json()})
 
+requests = _command("requests")
 resolve = _command("resolve")
 check = _command("check")
 graph = _command("graph")

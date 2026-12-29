@@ -127,27 +127,40 @@ class LockTest(Workspace):
                 self.check("-c", f"{section}.{key}={value}", error=f"[{section}] {key}")
         self.check()
 
-    def test_transitive_extension_change(self):
+    def test_no_implicit_owner(self):
+        self.project('manifest = module("app", deps={"lib":"1"})\n', {})
+        with (self.root / ".buckconfig").open("a") as config:
+            config.write("\n[buckmod]\nowner = org\n")
+        (self.root / "records.json").write_text(json.dumps({"org/lib@1": {}}))
+        self.run_mod("resolve", "--records", "records.json", error="app requires lib@1")
+
+    def test_import_requests(self):
         self.project(
-            'load("//:extension.bzl", "hook")\n'
-            'manifest = module("app", local_paths={"adapter":"local"}, '
-            'extensions={"hook":hook}, '
-            'use_repo={"hook":["adapter"]})\n',
-            {"adapter@1": {}, "adapter@2": {}},
+            'manifest = module("app", deps={"api":"org/api@1"}, overrides={"org/base":"2"})\n',
+            {},
         )
-        (self.root / "extension.bzl").write_text(
-            'load("//:version.bzl", "version")\n\ndef hook(ctx):\n    return {"adapter": version}\n'
+        records = self.root / "records.json"
+
+        def requests():
+            return json.loads(self.run_mod("requests", "--records", "records.json"))
+
+        self.assertEqual(requests(), ["org/api@1"])
+        release = {"url": "https://example.org/a", "sha256": "a" * 64}
+        rows = {"org/api@1": dict(release, deps={"base": "org/base@1"})}
+        records.write_text(json.dumps(rows))
+        self.assertEqual(requests(), ["org/base@1", "org/base@2"])
+        rows["org/base@2"] = release
+        records.write_text(json.dumps(rows))
+        self.run_mod(
+            "resolve", "--records", "records.json", error="Incomplete public closure"
         )
-        version = self.root / "version.bzl"
-        version.write_text('version = "1"\n')
-        original = self.resolve()
-        version.write_text('version = "2"\n')
-        self.check(error="requires adapter@2")
-        self.assertNotIn("adapter@2", original)
-        updated = self.resolve()
-        self.assertIn("adapter@2", updated)
-        self.assertNotIn("adapter@1", updated)
-        self.check()
+        self.assertFalse(self.lock.exists())
+        rows["org/base@1"] = release
+        records.write_text(json.dumps(rows))
+        self.assertEqual(requests(), [])
+        self.resolve()
+        self.assertIn("org/base@1", self.lock.read_text().splitlines()[1])
+        self.assertIn("org/base@2", self.lock.read_text().splitlines()[2])
 
     def test_toolchain_callback_change(self):
         self.project(

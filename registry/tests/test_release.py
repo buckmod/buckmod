@@ -25,6 +25,8 @@ class Release(unittest.TestCase):
 
         self.assertEqual(package("owner/lib@1", files(record)), ({}, {}))
         for invalid in (
+            record.replace(b'"version":"1"', b'"version":"1","deps":{"leaf":"1"}'),
+            record.replace(b'"version":"1"', b'"version":"1","tags":{}'),
             record.replace(b'"lib"', b'"other"'),
             record.replace(b'"version":"1"', b'"version":"1","version":"1"'),
             record.replace(b'"sources":[]', b'"sources":[{}]'),

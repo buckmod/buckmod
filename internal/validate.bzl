@@ -18,9 +18,10 @@ def check_deps(deps, sources = False, identities = False):
     if type(deps) != "dict":
         return "Expected a dependency dictionary"
     for name, version in deps.items():
-        if not (identities and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_cmd_") or name.startswith("_bmr_")):
+        source = sources and type(version) == "dict"
+        if not ((identities or source) and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_cmd_") or name.startswith("_bmr_")):
             return "Invalid or reserved cell name: " + repr(name)
-        if sources and type(version) == "dict":
+        if source:
             error = check_source(version)
             if error:
                 return name + ": " + error
@@ -56,11 +57,8 @@ def check_root(m):
         if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and tc.name not in m.sources):
             return "Select the toolchain only in toolchains: " + tc.name
         registrations[tc.name] = True
-    if type(m.tags) != "dict" or type(m.local_paths) != "dict":
-        return "tags and local_paths must be dictionaries"
-    for key in m.extensions:
-        if not _token(key):
-            return "Invalid extension name: " + repr(key)
+    if type(m.local_paths) != "dict":
+        return "local_paths must be a dictionary"
     error = check_deps({k: "1" for k in m.local_paths}, identities = True)
     if error:
         return error
@@ -131,16 +129,14 @@ def check_entry(entry, local, source_deps = False):
     if type(entry) != "dict":
         return "Expected a registry object"
     for field in entry:
-        if field in ["toolchains", "extensions", "overrides", "local_paths", "bootstrap"]:
+        if field in ["toolchains", "overrides", "local_paths", "bootstrap"]:
             return "Root-only field in registry record: " + field
-        if field not in ["toolchain", "dev_only", "git", "commit", "url", "sha256", "strip_prefix", "deps", "dev_deps", "tags", "rename", "use_repo", "platform"]:
+        if field not in ["toolchain", "dev_only", "git", "commit", "url", "sha256", "strip_prefix", "deps", "dev_deps", "rename", "platform"]:
             return "Unknown registry field: " + field
     if "toolchain" in entry and (not _token(entry["toolchain"]) or entry.get("dev_only")):
         return "Expected a toolchain role distinct from dev_only"
     if type(entry.get("dev_only", False)) != "bool":
         return "Expected a boolean dev_only flag"
-    if type(entry.get("tags", {})) != "dict":
-        return "Expected a tags dictionary"
     for field in ["deps", "dev_deps"]:
         error = check_deps(entry.get(field, {}), sources = source_deps)
         if error:
@@ -160,21 +156,10 @@ def _remote(entry, local):
         return "Expected an archive or Git source"
     return None
 
-def bind_imports(owner, deps, use_repo, rename, platform, outputs):
-    """Add imported edges to deps for cycle checking and return local aliases."""
-    if type(use_repo) != "dict" or type(rename) != "dict" or type(platform) != "list":
-        return "Expected use_repo and rename dictionaries and a platform list"
-    for key, names in use_repo.items():
-        if key not in outputs:
-            return "Unknown extension in use_repo: " + repr(key)
-        if type(names) != "list":
-            return "use_repo expects a list of output names for " + key
-        for name in names:
-            if type(name) != "string" or name not in outputs[key]:
-                return "Extension {} has no output {}".format(key, repr(name))
-            if name in deps:
-                return "Duplicate dependency: " + name
-            deps[name] = outputs[key][name]
+def bind_imports(owner, deps, rename, platform):
+    """Build the local alias table from direct dependencies and platform cells."""
+    if type(rename) != "dict" or type(platform) != "list":
+        return "Expected a rename dictionary and a platform list"
     for name in rename:
         if name not in deps:
             return "Cannot rename undeclared dependency: " + name
@@ -185,7 +170,7 @@ def bind_imports(owner, deps, use_repo, rename, platform, outputs):
         if own not in _RESERVED and not own.startswith("_bmr_") and not own.startswith("_cmd_"):
             aliases[own] = owner
     for name in sorted(deps):
-        local = rename.get(name, name)
+        local = rename.get(name, name.split("/")[-1])
         if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_") or local.startswith("_cmd_"):
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:

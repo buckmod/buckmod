@@ -33,7 +33,7 @@ def alias(value):
         raise ValueError(f"Invalid or reserved alias {value}")
 
 
-def validate(key, entry):
+def validate_key(key):
     name, _, version = key.partition("@")
     if "/" in name:
         if (
@@ -47,34 +47,35 @@ def validate(key, entry):
         alias(name)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", version):
         raise ValueError(f"Invalid version {version}")
+    return name
+
+
+def validate(key, entry):
+    name = validate_key(key)
     if type(entry.get("dev_only", False)) is not bool:
         raise ValueError("Expected a boolean dev_only")
     if "toolchain" in entry:
         alias(entry["toolchain"])
         if entry.get("dev_only"):
             raise ValueError("Expected a distinct toolchain role")
-    for field in ("deps", "dev_deps", "tags", "use_repo", "rename"):
+    for field in ("deps", "dev_deps", "rename"):
         if field in entry and not isinstance(entry[field], dict):
             raise ValueError(f"Invalid {field}")
     for field in ("deps", "dev_deps"):
         for dep, spec in entry.get(field, {}).items():
             alias(dep)
-            if not isinstance(spec, str) or not re.fullmatch(
-                r"(?:[a-z0-9_-]+/[a-z0-9_.-]+@)?[A-Za-z0-9_][A-Za-z0-9_.+-]*", spec
-            ):
+            if not isinstance(spec, str) or not spec:
+                raise ValueError(f"{key}: expected exact registry versions")
+            identity, sep, _ = spec.partition("@")
+            if "/" in name and not sep:
+                raise ValueError(f"{key}: expected owner/package@version for {dep}")
+            if sep:
+                if "/" not in identity:
+                    raise ValueError(f"invalid package {identity}")
+                validate_key(spec)
+            elif not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", identity):
                 raise ValueError(f"{key}: expected exact registry versions")
     names = set(entry.get("deps", {}))
-    for hook, imports in entry.get("use_repo", {}).items():
-        alias(hook)
-        if not isinstance(imports, list) or any(
-            not isinstance(x, str) for x in imports
-        ):
-            raise ValueError("Invalid extension imports")
-        for dep in imports:
-            alias(dep)
-            if dep in names:
-                raise ValueError("Duplicate dependency " + dep)
-            names.add(dep)
     renames = entry.get("rename", {})
     if renames.keys() - names:
         raise ValueError("Cannot rename undeclared dependency")
@@ -120,8 +121,6 @@ def package(key, files):
         "platform",
         "dev_only",
         "toolchain",
-        "tags",
-        "use_repo",
     }:
         raise ValueError(f"{key}: unexpected public field")
     validate(key, entry)
@@ -139,12 +138,6 @@ def project_manifests(index, native):
         if "artifacts" in entry:
             continue
         validate(key, entry)
-        if "/" in key and "deps" in entry:
-            owner = key.split("/")[0]
-            entry["deps"] = {
-                k: v if "@" in v else f"{owner}/{k}@{v}"
-                for k, v in entry["deps"].items()
-            }
     return snapshots
 
 
@@ -160,11 +153,9 @@ def verify_snapshots(index, snapshots):
                 if dep not in visited:
                     visited.add(dep)
                     todo.append(dep)
-        owner = key.split("/")[0] + "/" if "/" in key else ""
-        for dep, entry in snapshot.items():
-            ref = dep if "/" in dep else owner + dep
+        for ref, entry in snapshot.items():
             if ref not in visited or not isinstance(entry, dict):
-                raise ValueError(f"{key}: unexpected dependency {dep}")
+                raise ValueError(f"{key}: unexpected dependency {ref}")
 
             def content(record):
                 return {k: v for k, v in record.items() if k not in {"url", "dev_deps"}}

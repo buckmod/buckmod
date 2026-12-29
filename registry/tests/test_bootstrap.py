@@ -9,10 +9,24 @@ from unittest.mock import patch
 
 import test_registry
 
-from tools.bootstrap import bootstrap, resolve
+from tools.bootstrap import bootstrap, import_records, resolve
 
 
 class Bootstrap(test_registry.Workspace):
+    def test_filter_import(self):
+        path = self.work / "selected.json"
+        index = {"org/api@1": {}, "org/unrelated@1": {}}
+        with (
+            patch(
+                "tools.bootstrap.command",
+                side_effect=['["org/api@1"]', '["org/withdrawn@1"]'],
+            ),
+            patch("tools.bootstrap.resolve") as final,
+        ):
+            import_records(self.work, path, index)
+        self.assertEqual(json.loads(path.read_bytes()), {"org/api@1": {}})
+        final.assert_called_once_with(self.work, "--records", "selected.json")
+
     def git_workspace(self, project):
         self.copy_project(project, catalog=False)
         self.pin_resolver(project)
@@ -222,7 +236,7 @@ class Bootstrap(test_registry.Workspace):
             bootstrap(project, resolver_commit="main")
         with (
             patch("tools.bootstrap.discover", return_value=("a" * 64, {})),
-            patch("tools.bootstrap.resolve", side_effect=RuntimeError("failed")),
+            patch("tools.bootstrap.import_records", side_effect=RuntimeError("failed")),
             self.assertRaisesRegex(RuntimeError, "failed"),
         ):
             bootstrap(project, self.origin)

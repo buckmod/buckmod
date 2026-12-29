@@ -39,7 +39,7 @@ def _visit(public, pool):
                     queue.append(pool[key]["public"])
     return [seen[k] for k in sorted(seen)], versions
 
-def _subset(versions, index):
+def _subset(versions, index, requested = None):
     """Copy reachable registry metadata. Workspace-local replacements stay private."""
     result = {}
     pending = versions
@@ -49,15 +49,20 @@ def _subset(versions, index):
         batch = pending
         pending = {}
         for key in batch:
-            if key in result or key not in index:
+            if key in result:
+                continue
+            if requested != None:
+                requested[key] = True
+            if key not in index:
+                if requested == None and "/" in key:
+                    fail("Incomplete public closure: missing " + key)
                 continue
             entry = index[key]
             result[key] = {k: v for k, v in entry.items() if k != "dev_deps"}
-            owner = key.partition("@")[0]
             for alias, value in entry.get("deps", {}).items():
                 name, ver = selection(alias, value)
-                if "/" in owner and "/" not in name:
-                    name = owner.partition("/")[0] + "/" + name
+                if "/" in key and "/" not in name:
+                    fail(key + ": expected owner/package@version for " + alias)
                 pending[name + "@" + ver] = True
     return {k: result[k] for k in sorted(result)}
 
@@ -89,7 +94,7 @@ def consume(inputs, name, pin, text):
         fail("Unreachable lock record in " + name)
     for row in rows:
         _merge(inputs.sources, _key(row["name"], row["pin"]), row, row["name"])
-    _merge(inputs.sources, _key(name, pin), {"name": doc["name"], "pin": pin, "public": doc["public"]}, name)
+    _merge(inputs.sources, _key(name, pin), {"name": name, "pin": pin, "public": doc["public"]}, name)
     for key, entry in doc["registry"].items():
         _merge(inputs.releases, key, entry, key)
 
@@ -99,7 +104,7 @@ def inputs():
 def lookup(records, name, source):
     return records.sources.get(_key(name, source))
 
-def replay(text, inherited, extra, owner):
+def replay(text, inherited, extra):
     """Merge exact records. A version keeps its identity across imports."""
     result = {}
     lines = text.split("\n", 3)
@@ -118,10 +123,12 @@ def replay(text, inherited, extra, owner):
             if "dev_deps" in entry:
                 value = {k: v for k, v in entry.items() if k != "dev_deps"}
             _merge(result, key, value, key)
-            if owner and key.startswith(owner + "/"):
-                short = key[len(owner) + 1:]
-                _merge(result, short, value, short)
     return result
+
+def public_requests(m, records, releases, requested):
+    # Root overrides can hide records required by a downstream consumer.
+    _, versions = _visit(m.public, records.sources)
+    _subset(versions, releases, requested)
 
 def metadata(m, records, releases, used):
     rows, versions = _visit(m.public, records.sources)

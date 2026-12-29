@@ -1,8 +1,5 @@
-load("@project_tests//:defs.bzl", "unit_tests")
-
 filegroup(
     name = "data",
     srcs = glob(["*.txt"]),
-    tests = unit_tests(),
     visibility = ["PUBLIC"],
 )

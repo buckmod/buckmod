@@ -91,8 +91,9 @@ it as `buck2` on `PATH`. First add an exact version such as
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 ```
 
-The client verifies the downloaded index and supplies records for one
-resolution. Commit the updated declaration and lock. Buck2 needs only the
+The client verifies the downloaded index once. It uses `mod requests` to
+look up just the records the graph requires. Update the resolver pin first
+if the workspace lacks this command. Commit the updated declaration and lock. Buck2 needs only the
 resolver and the locked records to replay this choice. Fetching a package
 archive for the first build still requires access to its source URL.
 

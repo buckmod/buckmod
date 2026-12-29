@@ -24,12 +24,12 @@ def _select(m, name, request):
     return request
 
 def _manifest_error(name, source, record):
-    if record["name"] != name.split("/")[-1]:
+    if record["name"] != name:
         return "Expected lock to declare {}. Got {}".format(name, record["name"])
     if record.get("pin", source) != source:
         return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
     public = record["public"]
-    allowed = ["deps", "rename", "use_repo", "platform", "tags", "toolchain", "dev_only", "version"]
+    allowed = ["deps", "rename", "platform", "toolchain", "dev_only", "version"]
     if type(public) != "dict" or any([k not in allowed for k in public]):
         return "Invalid public metadata for " + name
     if "version" in public:
@@ -46,7 +46,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, release, pending, nodes, records, allowed = None):
+def _expand(m, release, pending, nodes, records, allowed, probing):
     for _ in range(4096):
         if not pending:
             return None
@@ -92,6 +92,8 @@ def _expand(m, release, pending, nodes, records, allowed = None):
             else:
                 entry = release(label)
                 if entry == None:
+                    if probing:
+                        continue
                     return "{} requires {}. Provide a source or import the exact release with mod resolve --records.".format(owner, label)
             if type(entry) == "dict" and "artifacts" in entry:
                 return label + " is an artifact release, not a module"
@@ -106,19 +108,16 @@ def _expand(m, release, pending, nodes, records, allowed = None):
                 return label + " is restricted to root dev_deps"
             deps = entry.get("deps", {})
             if "/" in name:
-                # A short version in a published manifest refers to its own namespace.
-                owner_prefix = name.partition("/")[0] + "/"
-                deps = {k: owner_prefix + k + "@" + v if type(v) == "string" and "@" not in v else v for k, v in deps.items()}
-                error = check_deps(deps, sources = source != None)
-                if error:
-                    return label + ": " + error
+                for alias, pin in deps.items():
+                    if type(pin) == "string" and "@" not in pin:
+                        return label + ": expected owner/package@version for " + alias
             nodes[name] = struct(
                 selected = selected,
                 public = public,
                 version = version,
                 requests = [(owner, requested)],
                 entry = entry,
-                deps = dict(deps),
+                deps = deps,
                 aliases = {},
                 path = path,
             )
@@ -159,53 +158,19 @@ def _cycle(nodes):
 
     return None
 
-def _extend(m, release, nodes, records):
-    # Each extension sees the same application graph. Merge all requests together.
-    tags = {m.name: m.tags}
-    for name in sorted(nodes):
-        tags[name] = nodes[name].entry.get("tags", {})
-    for owner, values in tags.items():
-        for key in values:
-            if key not in m.extensions:
-                return "{} requires an unregistered extension: {}".format(owner, key)
-    outputs = {}
-    requests = []
-    for key in sorted(m.extensions):
-        ctx = struct(
-            root = m.name,
-            versions = {n: nodes[n].version for n in sorted(nodes)},
-            tags = {n: values[key] for n, values in tags.items() if key in values},
-        )
-        deps = m.extensions[key](ctx)
-        error = check_deps(deps, sources = True)
-        if error:
-            return "Extension {}: {}".format(key, error)
-        outputs[key] = deps
-        requests.extend(_requests("extension " + key, deps))
-    error = _expand(m, release, requests, nodes, records)
-    if error:
-        return error
-    for name, node in nodes.items():
-        if name not in tags and node.entry.get("tags"):
-            return "Extension dependency {} adds new tags. Declare it in deps instead.".format(name)
-
-    return outputs
-
-def _bind(m, nodes, outputs):
+def _bind(m, nodes):
     for name, node in nodes.items():
         entry = node.entry
         bindings = bind_imports(
             name,
             node.deps,
-            entry.get("use_repo", {}),
             entry.get("rename", {}),
             entry.get("platform", []),
-            outputs,
         )
         if type(bindings) == "string":
             return name + ": " + bindings
         node.aliases.update(bindings)
-    root = bind_imports("root", m.deps | m.dev_deps, m.use_repo, m.rename, m.bootstrap, outputs)
+    root = bind_imports("root", m.deps | m.dev_deps, m.rename, m.bootstrap)
     if type(root) == "string":
         return root
     roles = {}
@@ -220,7 +185,7 @@ def _bind(m, nodes, outputs):
         root[alias] = tc.name
     return root
 
-def resolve(m, releases = {}, records = None):
+def resolve(m, releases = {}, records = None, requested = None):
     """Track the exact module and SDK records consulted by this project."""
     error = check_root(m)
     if error:
@@ -233,6 +198,8 @@ def resolve(m, releases = {}, records = None):
 
     used = {}
     def release(key):
+        if requested != None:
+            requested[key] = True
         entry = releases.get(key)
         if entry != None:
             used[key] = entry
@@ -244,21 +211,18 @@ def resolve(m, releases = {}, records = None):
         (m.name + " (dev)", m.dev_deps, "dev"),
         (m.name, m.deps, None),
     ]:
-        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind)
+        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind, requested != None)
         if error:
             return error
+    if requested != None and len(used) < len(requested):
+        # Finish this frontier before invoking callbacks on incomplete records.
+        return None
     error = _cycle(nodes)
     if error:
         return error
-    outputs = _extend(m, release, nodes, lookup)
-    if type(outputs) != "dict":
-        return outputs
-    aliases = _bind(m, nodes, outputs)
+    aliases = _bind(m, nodes)
     if type(aliases) == "string":
         return aliases
-    error = _cycle(nodes)
-    if error:
-        return error
     for name in list(m.overrides) + list(m.local_paths):
         if name not in nodes:
             return "Unused root override: " + str(name)

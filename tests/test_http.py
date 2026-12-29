@@ -261,7 +261,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         )
         index = {
             "library@1": dict(
-                library, use_repo={"hooks": ["adapter"]}, rename={"adapter": "hook"}
+                library, deps={"adapter": "1"}, rename={"adapter": "hook"}
             ),
             "adapter@1": adapter,
             "other@1": other,
@@ -270,13 +270,9 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         (self.root / ".buckconfig").write_text(config)
         (self.root / "MODULE.bzl").write_text("""load("@buckmod//:defs.bzl", "module")
 
-def _hooks(ctx):
-    return {"adapter": "1", "other": "1"}
-
 manifest = module(
     "demo",
-    deps = {"library": "1"},
-    extensions = {"hooks": _hooks},
+    deps = {"library": "1", "other": "1"},
 )
 """)
         (self.root / "BUCK").write_text('filegroup(name="app",srcs=["library//:data"])')

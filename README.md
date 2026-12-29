@@ -78,8 +78,7 @@ python3 -m unittest discover -s tests
 ```
 
 [Left](examples/left/BUCK) and [right](examples/right/BUCK) share
-[common](examples/common/BUCK). Only common imports the test adapter selected
-by the [testing extension](examples/testing.bzl). Inspect the local names
+[common](examples/common/BUCK). Inspect the local names
 and query the shared target directly:
 
 ```sh
@@ -164,9 +163,9 @@ for local paths, conflicts and the client protocol needed to discover new cells.
 
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
-The client reads a registry over HTTP. The resolver receives a temporary
-JSON file and stores the releases the project uses in the lock. Registry
-discovery and cache state stay outside Buck2. For a local collection of
+The client reads the registry over HTTP and uses `mod requests` to supply
+only the records the graph needs. The resolver locks those records.
+Registry discovery and cache state stay outside Buck2. For a local collection of
 release records, pass `./buck2 mod resolve --records records.json`.
 
 Generate the lock once and after changing dependencies. Buck2 reads
@@ -225,10 +224,11 @@ See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buc
 
 | Workspace command | Result |
 | --- | --- |
+| `./buck2 mod requests [--records FILE]` | List exact release keys to look up in the catalog. This command leaves the lock unchanged. |
 | `./buck2 mod resolve` | Reuse locked records and direct source metadata to replace the lock if it changed. |
 | `./buck2 mod resolve --records FILE` | Supply additional exact records from a project-relative JSON file for this invocation. |
 | `./buck2 mod check` | Verify the lock, effective settings and registered cells. |
-| `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
+| `./buck2 mod graph` | Show versions and direct edges. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
 Use the bundled DotSlash launcher for Workspace Commands v1. The resolver
@@ -250,8 +250,8 @@ file through `--config-file` can leave old cells registered because Buck2
 merges settings by key. See [lock verification](docs/resolution.md#lock-verification)
 for diagnostics and recovery.
 
-See [resolution and extensions](docs/resolution.md) for source formats,
-aliases, extension imports and local development. See
+See [resolution](docs/resolution.md) for source formats,
+aliases and local development. See
 [workspace toolchains](docs/toolchains.md) for the C++ example, SDK
 publication and the responsibilities of each cell.
 

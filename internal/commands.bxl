@@ -1,6 +1,6 @@
 """Render the same graph for registry, source and mixed workspaces."""
 
-load("//internal:closure.bzl", "lookup", "metadata", "replay")
+load("//internal:closure.bzl", "lookup", "metadata", "public_requests", "replay")
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:identity.bzl", "cell", "edges")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
@@ -55,10 +55,20 @@ def run(ctx, command, state, records, name = "", native = False, extra = {}):
     existing = ctx.fs.read_text(_LOCK) if ctx.fs.exists(_LOCK) else ""
     if command == "check" and not existing:
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
-    releases = replay(existing, records.releases, extra, manifest.owner)
+    releases = replay(existing, records.releases, extra)
 
     def source(owner, pin):
         return lookup(records, owner, pin)
+
+    if command == "requests":
+        requested = {}
+        result = _resolve(manifest, releases, source, requested)
+        public_requests(manifest, records, releases, requested)
+        missing = sorted([k for k in requested if k not in extra])
+        if not missing and type(result) == "string":
+            fail(result)
+        ctx.output.print_json(missing)
+        return
 
     graph = _resolve(manifest, releases, source)
     if type(graph) == "string":

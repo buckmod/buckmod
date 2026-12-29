@@ -175,7 +175,7 @@ manifest = module(
 ## Lock a Linux Clang SDK
 
 For reproducible SDK inputs, replace the registration with the
-[clangup extension](../extensions/clangup.bzl). The compiler runs on the
+[clangup toolchain helper](../extensions/clangup.bzl). The compiler runs on the
 host. Each profile selects a target triple, a sysroot release and a
 linkage. The first profile is the default.
 
@@ -204,7 +204,7 @@ manifest = module(
 Import the exact releases needed by the selected SDKs. Keep the workspace's
 local `TARGETS` empty and set the compiler family to Clang. The lock
 contains one host compiler, matching runtime sources and an ordered
-profile list. Multiple profiles can share a download. The extension
+profile list. Multiple profiles can share a download. The helper
 compares the compiler version, triple, linkage, sysroot version and ABI
 with the runtime manifest, including its `compatible_sysroots` entries.
 A missing binary or a sysroot outside the published compatibility list
@@ -282,7 +282,6 @@ when an action first needs them.
 | `rules_cppm` | Ordinary rule dependency | Declare it for each cell that loads it |
 | `cpp_devtools` | Optional root development dependency | No inherited tool or BXL imports |
 | Test frameworks such as `mtest` | Development dependencies of the test owner | The root guard omits test labels, macros and targets |
-| Extensions | Root registers callbacks and imports outputs | Published tags contribute inputs. Only `use_repo` imports outputs |
 | `PACKAGE` and configuration | Root chooses presets and SDKs | Buck2 still evaluates package code. Use `read_root_config` for shared settings |
 
 Strict mappings limit label resolution. They do not sandbox project code.

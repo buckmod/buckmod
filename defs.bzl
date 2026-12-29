@@ -32,7 +32,6 @@ def _pin(cell):
         for k in ["git_origin", "commit_hash", "object_format", "url", "sha256", "strip_prefix"]
     ]
 
-_OWNER = read_root_config("buckmod", "owner", "")
 _RESOLVER = _pin("buckmod")
 
 def _sorted(d: dict):
@@ -47,11 +46,8 @@ def module(
         toolchains = [],
         overrides = {},
         local_paths = {},
-        tags = {},
-        use_repo = {},
         rename = {},
         bootstrap = ["buckmod", "prelude", "toolchains"],
-        extensions = {},
         platform = [],
         dev_only = False,
         toolchain_role = None):
@@ -62,13 +58,11 @@ def module(
         dev_deps = _sorted(dev_deps),
         overrides = _sorted(overrides),
         local_paths = _sorted(local_paths),
-        tags = _sorted(tags),
-        use_repo = _sorted(use_repo),
         rename = _sorted(rename),
         bootstrap = sorted(bootstrap),
     )
     # A consumer reads only the public projection. Development policy stays local.
-    public = {k: fields[k] for k in ["deps", "rename", "tags", "use_repo"]}
+    public = {k: fields[k] for k in ["deps", "rename"]}
     public.update(platform = platform, dev_only = dev_only)
     if version != None:
         public["version"] = version
@@ -77,9 +71,7 @@ def module(
     inputs = struct(
         fields = fields,
         public = public,
-        extensions = sorted(extensions),
         toolchains = [(t.name, t.version, t.inputs, t.implementation != None, t.releases != None) for t in toolchains],
-        owner = _OWNER,
         resolver = _RESOLVER,
     )
     digest = sha256(json.encode(inputs))
@@ -87,9 +79,7 @@ def module(
     sources = {k: v for k, v in (requirements | overrides).items() if type(v) == "dict"}
     return struct(
         toolchains = toolchains,
-        extensions = extensions,
         digest = digest,
-        owner = _OWNER,
         sources = sources,
         public = public,
         **fields

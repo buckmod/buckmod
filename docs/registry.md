@@ -33,13 +33,11 @@ the package name, version and declared metadata, and checks each reachable
 dependency against registry history before binding a name or advancing
 the snapshot. The publisher never evaluates package Starlark.
 
-Set `owner = acme` in the producer's `[buckmod]` section to resolve short
-version requests against the `acme` namespace during import and replay.
-A bare exact dependency in a published manifest resolves relative to
-the package owner. For example, `{"fmt": "1.0.0"}` in `acme/log` publishes
-`{"fmt": "acme/fmt@1.0.0"}`. Write the full selector to use another owner.
-Use exact registry dependencies for public edges. Development dependencies,
-overrides and root registrations stay local.
+Use a full selector for every published dependency, including packages
+from the same owner. In `acme/log`, write `{"fmt": "acme/fmt@1.0.0"}`.
+The key `fmt` is a local alias. The public lock must carry that exact
+release and its transitive records. Development dependencies, overrides
+and root registrations stay local.
 
 Install the following workflow as `.github/workflows/publish.yml`.
 Replace `BUCKMOD_COMMIT` with the reviewed full commit containing the
@@ -123,8 +121,9 @@ executable build rules.
 The snapshot is a transfer format between the server and the import client.
 The client checks the compressed digest before reading the single regular
 `index.json` member. It limits both the download and decompressed archive
-to 64 MiB. It passes a temporary release map to `mod resolve --records`,
-checks the resulting lock and removes the file. The project stores the
+to 64 MiB. It answers `mod requests` locally from the verified index and passes
+only the requested records to `mod resolve --records`. It checks the
+resulting lock and removes the temporary file. The project stores the
 [exact records needed for replay](resolution.md#replaying-exact-records).
 Another client can supply the same map directly from a local directory or
 a per-package service. See [workspace updates](workspaces.md#update-a-project).

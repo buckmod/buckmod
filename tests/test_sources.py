@@ -53,6 +53,17 @@ class Sources(Workspace):
             f'manifest = module("app", deps={deps!r}, overrides={{{pins}}}{args})\n'
         )
 
+    def test_qualified_source_replay(self):
+        self.project()
+        pin = self.archive("fmt", {LOCK: record("fmt", version="1")})
+        self.manifest.write_text(module("api", deps={"org/fmt": pin}))
+        self.run_mod("resolve")
+        api = self.archive("api", {LOCK: self.lock.read_text()})
+        self.manifest.write_text(module("consumer", deps={"api": api}))
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.assertIn("api = fmt=_bmr_org__fmt", self.lock.read_text())
+
     def test_local_cell_replacement(self):
         self.project()
         for path in ["one", "two"]:
@@ -310,6 +321,22 @@ class Sources(Workspace):
         self.run_mod("resolve")
         self.run_mod("check")
         self.assertNotIn("codec", self.lock.read_text())
+
+    def test_incomplete_registry_branch(self):
+        self.project()
+        payload = self.archive(
+            "branch", {LOCK: record("branch", deps={"lib": "org/lib@1"})}
+        )
+        self.manifest.write_text(
+            module("app", deps={"branch": payload, "lib": "org/lib@1"})
+        )
+        (self.root / "records.json").write_text(
+            json.dumps({"org/lib@1": self.archive("lib", {"BUCK": ""})})
+        )
+        self.run_mod(
+            "resolve", "--records", "records.json", error="Incomplete public closure"
+        )
+        self.assertFalse(self.lock.exists())
 
     def test_closed_diamond(self):
         self.project()

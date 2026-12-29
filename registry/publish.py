@@ -208,8 +208,6 @@ def publish(root, sources, output, base_url):
             "platform",
             "toolchain",
             "rename",
-            "tags",
-            "use_repo",
         }:
             raise ValueError(f"unexpected module fields in {path}")
         if "url" in source:

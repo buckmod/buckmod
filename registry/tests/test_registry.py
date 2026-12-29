@@ -275,8 +275,7 @@ class Registry(Workspace):
         record(
             "extra",
             deps={"base": "2"},
-            use_repo={"test": ["runner"]},
-            rename={"runner": "tests"},
+            rename={"base": "tests"},
         )
         original = self.publish(alt)
         for name, kwargs, message in [
@@ -289,7 +288,7 @@ class Registry(Workspace):
             (
                 "invalid",
                 {"deps": {"base": "1"}, "use_repo": {"hook": ["base"]}},
-                "Duplicate dependency",
+                "unexpected module fields",
             ),
         ]:
             with self.subTest(name=name, metadata=kwargs):

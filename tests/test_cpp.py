@@ -121,6 +121,13 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
 
         rules = self.archive("rules", tree(self.packages / "rules_cppm"))
         checks = self.archive("devtools", tree(self.packages / "cpp_devtools"))
+        # Pin the same package identity that the tested toolchain requests.
+        lock = self.packages / "rules_cpp_toolchain/.buckconfig.d/modules.lock"
+        public = json.loads(
+            lock.read_text().splitlines()[1].removeprefix("# buckmod.package ")
+        )
+        selector = public["public"]["deps"]["rules_cppm"]
+        identity = selector.rpartition("@")[0] or "rules_cppm"
         for name, data in tree(self.packages / "rules_cpp_toolchain").items():
             file = self.root / "compiler" / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -138,7 +145,7 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
 manifest = module(
     "demo",
-    deps = {{"rules_cppm": archive(**{rules!r})}},
+    deps = {{{identity!r}: archive(**{rules!r})}},
     dev_deps = {{"cpp_devtools": archive(**{checks!r})}},
     toolchains = [toolchain("rules_cpp_toolchain", local("compiler"))],
 )

@@ -23,9 +23,6 @@ struct Cli {
         global = true
     )]
     registry: String,
-    /// Look up short version pins under the workspace's [buckmod] owner
-    #[arg(long, global = true)]
-    owner: Option<String>,
     /// Reuse the last verified registry index. Buck2 may still fetch source cells.
     #[arg(long, global = true)]
     offline: bool,
@@ -41,7 +38,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Add owner/package[@version] or a pinned source under a local name
+    /// Add owner/package[@version] or a pinned source by package identity
     Add {
         package: String,
         /// Declare a development dependency
@@ -301,24 +298,7 @@ fn run(cli: Cli) -> Result<()> {
     let root = cli.project.canonicalize()?;
     let src = fs::read_to_string(root.join("MODULE.bzl"))
         .context("read MODULE.bzl at the workspace root")?;
-    let mut manifest = Manifest::parse(&src)?;
-    if let Some(owner) = &cli.owner {
-        ensure!(
-            token(owner) && !owner.contains('+'),
-            "invalid package owner"
-        );
-        // Only the lookup identity changes. Preserve bare versions in the source.
-        for entry in manifest.entries.values_mut() {
-            if let Pin::Registry {
-                package,
-                qualified: false,
-                ..
-            } = &mut entry.pin
-            {
-                *package = format!("{owner}/{package}");
-            }
-        }
-    }
+    let manifest = Manifest::parse(&src)?;
     let mut index = None;
     let load = || Index::load(&cli.registry, cli.offline);
     let mut edits = vec![];
@@ -340,34 +320,26 @@ fn run(cli: Cli) -> Result<()> {
             source,
         } => {
             let (id, v) = split(&package);
-            let name = alias
-                .as_deref()
-                .unwrap_or_else(|| id.rsplit('/').next().unwrap());
             ensure!(
-                token(name) && !name.contains('+'),
-                "invalid dependency name {name}"
+                id.split('/').count() <= 2 && id.split('/').all(token) && !id.contains('+'),
+                "invalid package {id}"
             );
-            ensure!(
-                !manifest.entries.contains_key(name),
-                "{name} already exists, use update"
-            );
-            let (helper, value) = if let Some((kind, text)) = source.declaration()? {
+            let (name, helper, value) = if let Some((kind, text)) = source.declaration()? {
                 ensure!(
-                    id == name && v.is_none() && alias.is_none(),
-                    "use add NAME for a direct source"
+                    v.is_none() && alias.is_none(),
+                    "use add NAME or add OWNER/NAME for a direct source"
                 );
-                (Some(kind), text)
+                (id, Some(kind), text)
             } else {
+                let name = alias
+                    .as_deref()
+                    .unwrap_or_else(|| id.rsplit('/').next().unwrap());
                 ensure!(
-                    id.split('/').count() <= 2 && id.split('/').all(token) && !id.contains('+'),
-                    "invalid package {id}"
+                    token(name) && !name.contains('+'),
+                    "invalid dependency name {name}"
                 );
                 let fetched = load()?;
-                let lookup = match &cli.owner {
-                    Some(owner) if !id.contains('/') => format!("{owner}/{id}"),
-                    _ => id.to_owned(),
-                };
-                let version = select(&fetched, &lookup, v)?;
+                let version = select(&fetched, id, v)?;
                 index = Some(fetched);
                 let request = if id.contains('/') {
                     format!("{id}@{version}")
@@ -375,7 +347,7 @@ fn run(cli: Cli) -> Result<()> {
                     ensure!(id == name, "--as requires owner/package");
                     version
                 };
-                (None, format!("\"{request}\""))
+                (name, None, format!("\"{request}\""))
             };
             edits = manifest.add(if dev { "dev_deps" } else { "deps" }, name, &value, helper)?;
         }

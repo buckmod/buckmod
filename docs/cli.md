@@ -76,23 +76,27 @@ resolves the proposed declarations together.
 
 The default endpoint is `https://registry.buckmod.dev`. Set
 `BUCKMOD_REGISTRY` or pass `--registry URL` for a private catalog. Use
-HTTPS or loopback HTTP. In a producer workspace using
-[`[buckmod] owner = acme`](registry.md#publish-from-github), pass
-`--owner acme` to look up short pins such as `"log": "1.2.0"`.
-The option affects client lookup only. Fully qualified pins always specify
-their own owner.
+HTTPS or loopback HTTP. Use complete selectors such as
+`"log": "acme/log@1.2.0"` even when the project belongs to `acme`.
+
+For a source that also appears as a namespaced transitive dependency,
+use its full identity, for example `buckmod add acme/log --path vendor/log`.
+This binds the local alias `log`. Use `acme/log` for update and removal.
 
 Online lookups refresh `latest.json` once per command and reuse the verified
 archive for its digest. The cache is scoped to the endpoint under
 `$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or
 `~/.cache/buckmod`. Use `--offline` to require a cached index.
-Buck2 may still fetch external cells. The CLI passes release records to
-the resolver for the current edit. The lock retains the selected records.
+Buck2 may still fetch external cells. Registry edits require a resolver with
+`mod requests`. The CLI answers each round of exact requests from the same
+index. New dependency levels can require additional local Buck2 calls.
+The lock retains the selected records.
 Regular builds and lock replay use the project files.
 
 ## Git, archives and local directories
 
-Source dependencies use the local key as their module name. Pin Git to a
+The source lock declares the package name, such as `log` for either
+`log` or `acme/log`. Pin Git to a
 full lowercase commit ID and archives to a lowercase SHA-256 digest.
 Use a normalized directory below the workspace root for a local checkout.
 

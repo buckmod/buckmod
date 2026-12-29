@@ -71,6 +71,40 @@ class CliTest(Workspace):
         (self.site / "latest.json").write_bytes(encode(pointer(digest(archive))))
         return path
 
+    def test_only_requested_records_reach_buck2(self):
+        self.index(
+            {
+                "org/api@1": {"deps": {"leaf": "org/leaf@1"}},
+                "org/leaf@1": {},
+                "org/unused@1": {},
+            }
+        )
+        launcher = self.root / "buck2"
+        launcher.write_text(
+            "#!/bin/sh\n"
+            'if [ "$3" = "--records" ]; then cat "$4" >> received; echo >> received; fi\n'
+            'exec "$BUCK2" "$@"\n'
+        )
+        launcher.chmod(0o755)
+        self.cli("add", "org/api", "--yes")
+        batches = [
+            set(json.loads(line))
+            for line in (self.root / "received").read_text().splitlines()
+            if line
+        ]
+        self.assertEqual(batches[0], set())
+        self.assertEqual(batches[-1], {"org/api@1", "org/leaf@1"})
+        self.assertTrue(all("org/unused@1" not in batch for batch in batches))
+
+    def test_source_identity(self):
+        (self.root / "lib").mkdir()
+        local(self.root / "lib", "lib", version="1")
+        self.cli("add", "org/lib", "--path", "lib", "-y")
+        self.assertIn('"org/lib": local("lib")', self.manifest.read_text())
+        self.assertIn("lib=_bmr_org__lib", self.lock.read_text())
+        self.cli("remove", "org/lib", "-y")
+        self.assertNotIn("org/lib", self.lock.read_text())
+
     def test_registry_and_cache(self):
         self.index(
             {"acme/lib@1": {}, "acme/lib@2": {}, "acme/tool@1": {"dev_only": True}}
@@ -96,21 +130,20 @@ class CliTest(Workspace):
         self.assertNotIn("acme/lib", self.lock.read_text())
         self.run_mod("check")
 
-    def test_short_pins_and_explicit_versions(self):
-        with (self.root / ".buckconfig").open("a") as config:
-            config.write("\n[buckmod]\nowner = org\n")
+    def test_explicit_versions(self):
         self.index({f"org/lib@{v}": {} for v in ("1", "2", "3.0.0-rc.1")})
-        self.cli("--owner", "org", "add", "lib@1", "-y")
-        self.assertIn('"lib": "1"', self.manifest.read_text())
-        self.cli("--owner", "org", "update", "org/lib", "-y")
-        self.assertIn('"lib": "2"', self.manifest.read_text())
-        self.cli("--owner", "org", "update", "lib@3.0.0-rc.1", "-y")
-        self.assertIn('"lib": "3.0.0-rc.1"', self.manifest.read_text())
-        self.assertEqual(self.cli("--owner", "org", "update", "--dry-run"), "")
+        self.cli("add", "org/lib@1", "-y")
+        self.assertIn('"lib": "org/lib@1"', self.manifest.read_text())
+        self.cli("update", "org/lib", "-y")
+        self.assertIn('"lib": "org/lib@2"', self.manifest.read_text())
+        self.cli("update", "lib@3.0.0-rc.1", "-y")
+        self.assertIn('"lib": "org/lib@3.0.0-rc.1"', self.manifest.read_text())
+        self.assertEqual(self.cli("update", "--dry-run"), "")
+        self.cli("--owner", "org", "outdated", error="unexpected argument")
 
     def test_diamond(self):
         idx = {
-            f"org/{k}@{v}": ({"deps": {"base": v}} if k != "base" else {})
+            f"org/{k}@{v}": ({"deps": {"base": "org/base@" + v}} if k != "base" else {})
             for k in ("left", "right", "base")
             for v in ("1", "2")
         }

@@ -39,9 +39,13 @@ def actions_token():
 
 def prepare(repo, package, version, commit):
     """Project the release manifest from the same committed tree as the archive."""
+    files = checkout(repo.parent, {"repo": repo.name, "commit": commit})
+    return prepare_files(files, package, version)
+
+
+def prepare_files(files, package, version):
     owner, _, name = package.partition("/")
     key = f"{token(owner)}/{token(name)}@{token(version)}"
-    files = checkout(repo.parent, {"repo": repo.name, "commit": commit})
     if "MODULE.bzl" not in files:
         raise ValueError("missing MODULE.bzl")
     data = pack(files)
