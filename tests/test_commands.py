@@ -1,11 +1,8 @@
 """Root aliases control which providers can supply workspace commands."""
 
-import unittest
-
-from test_http import NATIVE, Workspace
+from test_http import Workspace
 
 
-@unittest.skipUnless(NATIVE, "requires native workspace command groups")
 class Commands(Workspace):
     def test_lifecycle(self):
         (self.root / "BUCK").touch()

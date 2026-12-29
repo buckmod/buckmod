@@ -8,7 +8,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from test_http import NATIVE, ROOT, Workspace
+from test_http import ROOT, Workspace
 
 
 def tree(directory):
@@ -45,8 +45,7 @@ class CppWorkspace(Workspace):
         self, resolver, index, name, compiler, deps, dev_deps, release=None, source=None
     ):
         config = self.config(resolver, index, name + "-index")
-        if NATIVE:
-            config += "[command_groups]\ncpp = cpp_devtools//commands.bxl:commands\n"
+        config += "[command_groups]\ncpp = cpp_devtools//commands.bxl:commands\n"
         patterns = " ".join(
             f"target:{cell}//...->//buck/config:default"
             for cell in ("", "prelude", "rules_cppm", "toolchains")
@@ -56,12 +55,12 @@ class CppWorkspace(Workspace):
             "toolchains = toolchains", "toolchains = buck/toolchains"
         )
         imports = 'load("@buckmod//:defs.bzl", "module", "toolchain", "archive")'
-        registration = 'toolchain("rules_cpp_toolchain", "0.1.1")'
+        registration = 'toolchain("rules_cpp_toolchain", "0.1.2")'
         if release:
             host = platform.machine() + "-unknown-linux-gnu"
             imports += '\nload("@buckmod//extensions:clangup.bzl", "clangup")'
             registration = (
-                f'clangup(rules="0.1.1", compiler="{release}", host="{host}")'
+                f'clangup(rules="0.1.2", compiler="{release}", host="{host}")'
             )
         overrides = f'{{"calc": archive(**{source!r})}}' if source else "{}"
         files = {
@@ -96,16 +95,13 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        if source or NATIVE:
-            if source and NATIVE:
-                self.buck("cpp", "compdb", "--help", error="unrecognized subcommand")
-            self.run_mod("resolve")
-            self.run_mod("check")
-            files[".buckconfig.d/modules.lock"] = (
-                self.root / ".buckconfig.d/modules.lock"
-            ).read_text()
-        else:
-            files[".buckconfig.d/modules.lock"] = self.resolve()
+        if source:
+            self.buck("cpp", "compdb", "--help", error="unrecognized subcommand")
+        self.run_mod("resolve")
+        self.run_mod("check")
+        files[".buckconfig.d/modules.lock"] = (
+            self.root / ".buckconfig.d/modules.lock"
+        ).read_text()
         return files
 
     def test_registry_free(self):
@@ -158,26 +154,24 @@ manifest = module(
         self.assertNotIn("/registry.tar.gz", self.requests)
         self.kill()
         self.buck("run", "//app:app")
-        if NATIVE:
-            db = self.buck("cpp", "compdb", "--target", "root//app:app")
-            self.assertTrue((self.root / json.loads(db)["path"]).is_file())
+        db = self.buck("cpp", "compdb", "--target", "root//app:app")
+        self.assertTrue((self.root / json.loads(db)["path"]).is_file())
         self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
-        if NATIVE:
-            root = self.root / "MODULE.bzl"
-            implementation = self.root / "compiler/MODULE.bzl"
-            originals = {p: p.read_text() for p in (root, implementation)}
-            for p, content in originals.items():
-                p.write_text(
-                    content.replace('"rules_cpp_toolchain"', '"alternate_compiler"')
-                )
-            self.run_mod("resolve")
-            self.run_mod("check")
-            self.buck("run", "//app:app")
-            self.buck("cpp", "explain", "--target", "root//app:app")
-            for p, content in originals.items():
-                p.write_text(content)
-            self.run_mod("resolve")
-            self.run_mod("check")
+        root = self.root / "MODULE.bzl"
+        implementation = self.root / "compiler/.buckconfig.d/modules.lock"
+        originals = {p: p.read_text() for p in (root, implementation)}
+        for p, content in originals.items():
+            p.write_text(
+                content.replace('"rules_cpp_toolchain"', '"alternate_compiler"')
+            )
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.buck("run", "//app:app")
+        self.buck("cpp", "explain", "--target", "root//app:app")
+        for p, content in originals.items():
+            p.write_text(content)
+        self.run_mod("resolve")
+        self.run_mod("check")
 
         if path := os.getenv("BUCKMOD_TEST_RELEASES"):
             shutil.copyfile(path, self.root / "releases.json")
@@ -215,16 +209,16 @@ manifest = module(
     def consume(self, mtest=None, direct=False):
         packages = self.packages
         resolver = self.resolver()
-        rules = {"rules_cppm": "0.9.2"}
+        rules = {"rules_cppm": "0.9.3"}
         index = {
-            "rules_cppm@0.9.2": self.rules("rules", packages / "rules_cppm"),
-            "rules_cpp_toolchain@0.1.1": self.rules(
+            "rules_cppm@0.9.3": self.rules("rules", packages / "rules_cppm"),
+            "rules_cpp_toolchain@0.1.2": self.rules(
                 "compiler",
                 packages / "rules_cpp_toolchain",
                 deps=rules,
                 toolchain="cxx",
             ),
-            "cpp_devtools@0.1.2": self.rules(
+            "cpp_devtools@0.1.3": self.rules(
                 "checks", packages / "cpp_devtools", dev_only=True, deps=rules
             ),
         }
@@ -276,7 +270,7 @@ manifest = module(
             "app",
             "clang",
             rules | {"calc": "1"},
-            {"cpp_devtools": "0.1.2"},
+            {"cpp_devtools": "0.1.3"},
             release=release,
             source=archive if direct else None,
         )
@@ -292,19 +286,15 @@ manifest = module(
             self.requests, ["/calc.tar.gz", "/compiler.tar.gz", "/rules.tar.gz"]
         )
         args = ("--", "--target", "root//app:app")
-        if NATIVE:
-            self.assertNotIn("/checks.tar.gz", self.requests)
-            self.buck("cpp", "compdb", "--help")
-            self.assertIn("/checks.tar.gz", self.requests)
-            reports = self.buck("cpp", "check", *args[1:])
-        else:
-            reports = self.buck("bxl", "cpp_devtools//check.bxl:all", *args)
+        self.assertNotIn("/checks.tar.gz", self.requests)
+        self.buck("cpp", "compdb", "--help")
+        self.assertIn("/checks.tar.gz", self.requests)
+        reports = self.buck("cpp", "check", *args[1:])
         for rel in json.loads(reports).values():
             data = json.loads((self.root / rel).read_text())["data"]
             self.assertEqual(data["status"], "success", data["message"])
         db = self.buck("bxl", "cpp_devtools//ide.bxl:compdb", *args)
-        if NATIVE:
-            self.assertEqual(db, self.buck("cpp", "compdb", *args[1:]))
+        self.assertEqual(db, self.buck("cpp", "compdb", *args[1:]))
         entries = json.loads((self.root / json.loads(db)["path"]).read_text())
         impl = next(e for e in entries if e["file"].endswith("square.cc"))
         self.assertNotIn("ENABLE_TEST", str(impl))
@@ -323,7 +313,7 @@ manifest = module(
         self.assertLessEqual(full, {row["file"] for row in sources})
         for row in sources:
             self.assertNotIn("-fmodule-file=", str(row["arguments"]))
-        if NATIVE and direct:
+        if direct:
             for mode in ("debug", "release"):
                 result = self.buck(
                     "cpp", "compdb", "-m", mode, *args[1:], "--source-only", "true"

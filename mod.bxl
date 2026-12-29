@@ -1,6 +1,6 @@
-"""Workspace commands. Only this entry point needs the registry."""
+"""Direct BXL entry points for workspaces with a registry and no source bindings."""
 
-load("@registry//:index.json", index = "value")
+load("//internal:closure.bzl", "inputs")
 load("//internal:commands.bxl", "run")
 load("//internal:lock.bzl", "active_config")
 
@@ -8,7 +8,7 @@ _ACTIVE = active_config()
 
 def _command(command):
     def impl(ctx):
-        run(ctx, command, {"config": _ACTIVE, "cells": ctx.audit().cell()}, index)
+        run(ctx, command, {"config": _ACTIVE, "cells": ctx.audit().cell()}, inputs(), ctx.cli_args.name if command == "explain" else "")
 
     return bxl_main(impl = impl, cli_args = {"name": cli_args.string()} if command == "explain" else {})
 

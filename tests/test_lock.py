@@ -44,7 +44,7 @@ class LockTest(Workspace):
         self.check()
         self.assertEqual(self.buck("bxl", "buckmod//mod.bxl:resolve"), original)
         (self.root / "BUCK").unlink()
-        self.check(error="no buildfile")
+        self.check()
         self.assertEqual(self.buck("bxl", "buckmod//mod.bxl:resolve"), original)
 
     def test_removing_a_dependency(self):

@@ -135,6 +135,11 @@ class Protocol(Workspace):
         (local / "MODULE.bzl").write_text(
             'load("@buckmod//:defs.bzl", "module")\nmanifest = module("fmt", version="2")\n'
         )
+        (local / ".buckconfig.d").mkdir()
+        (local / ".buckconfig.d/modules.lock").write_text(
+            '# generated\n# buckmod.package {"schema":"buckmod.package/v1","name":"fmt",'
+            '"public":{"version":"2"},"sources":[],"registry":{}}\n'
+        )
         (local / "BUCK").write_text(
             'genrule(name="id", out="owner", cmd="echo edited > $OUT", visibility=["PUBLIC"])'
         )

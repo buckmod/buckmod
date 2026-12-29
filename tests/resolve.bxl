@@ -133,8 +133,8 @@ def _sources():
     _assert_eq(config["buckmod_versions"]["fast"], "archive." + "b" * 64)
     _assert_eq(config["cells"]["safe"], "src/safe")
     _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,prelude,safe,toolchains")
-    _reject(m, {}, "staged resolution")
-    _reject(module("app", overrides = {"_bm_meta": pins["fast"]}), {}, "reserved")
+    _reject(m, {}, "Missing source record")
+    _reject(module("app", overrides = {"_cmd_meta": pins["fast"]}), {}, "reserved")
     _reject(module("app", overrides = pins, local_paths = {"safe": "lib"}), {}, "Conflicting source")
     _reject(module("app", overrides = pins, local_paths = {"nested": "src/safe/lib"}), {}, "share a cell")
     for pin, message in [
@@ -154,7 +154,7 @@ def _direct():
         "compiler": {"name": "compiler", "public": module("compiler", toolchain_role = "cxx", deps = {"lib": "1"}).public},
         "lib": {"name": "lib", "public": module("lib", version = "1", deps = {"dep": dep}).public},
     }
-    _assert_eq(resolve(app, records = records).pending, {"dep": dep})
+    _assert_eq("Missing source record for dep" in resolve(app, records = records), True)
     records["dep"] = {"name": "dep", "public": module("dep").public}
     graph = resolve(app, records = records)
     _assert_eq(graph.nodes.keys(), ["compiler", "dep", "lib"])

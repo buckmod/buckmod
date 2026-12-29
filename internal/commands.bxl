@@ -1,46 +1,23 @@
 """Render the same graph for registry, source and mixed workspaces."""
 
+load("//internal:closure.bzl", "lookup", "package")
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:identity.bzl", "cell", "edges")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
 load("//internal:resolve.bzl", "pin_label", _resolve = "resolve")
 
+_OWNER = read_root_config("buckmod", "owner", "")
+_SELF_ALIAS = read_root_config("cell_aliases", manifest.name) == "root"
 _LOCK = "root//.buckconfig.d/modules.lock"
 _REPAIR = "Regenerate .buckconfig.d/modules.lock with the workspace resolve command."
-
-def _verify_impl(bxl_ctx, expected, lock, checked):
-    error = file_mismatch(expected, lock.read_string())
-    if error:
-        fail(error + ". " + _REPAIR)
-    bxl_ctx.bxl_actions().actions.write(checked, "ok\n")
-    return []
-
-_verify = bxl.dynamic_actions(
-    impl = _verify_impl,
-    attrs = {
-        "expected": dynattrs.value(str),
-        "lock": dynattrs.artifact_value(),
-        "checked": dynattrs.output(),
-    },
-)
 
 def _check(ctx, config, state):
     if not ctx.fs.exists(_LOCK):
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
-    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root())
+    error = config_mismatch(config, state["config"]) or cell_mismatch(config, state["cells"], ctx.root()) or file_mismatch(render(config) + "\n", ctx.fs.read_text(_LOCK))
     if error:
-        fail("{}. {} Check for conflicting Buck2 configuration overrides.".format(error, _REPAIR))
-
-    # Read the file as a tracked input even when a configuration layer masks its contents.
-    lock = ctx.fs.source(_LOCK)
-    actions = ctx.bxl_actions().actions
-    checked = actions.declare_output("checked")
-    actions.dynamic_output_new(_verify(
-        expected = render(config) + "\n",
-        lock = lock,
-        checked = checked.as_output(),
-    ))
-    ctx.output.stream("Module lock matches the selected graph", wait_on = [ctx.output.ensure(checked)])
+        fail(error + ". " + _REPAIR)
+    ctx.output.print("Module lock matches the selected graph")
 
 def _edges(nodes, names):
     return ", ".join([n + "@" + nodes[n].version for n in sorted(names)])
@@ -53,9 +30,9 @@ def _graph(ctx, graph):
     for name, node in nodes.items():
         ctx.output.print(name + "@" + node.version + (" -> " + _edges(nodes, edges(node.deps)) if node.deps else ""))
 
-def _explain(ctx, graph):
+def _explain(ctx, graph, name):
     nodes = graph.nodes
-    name = graph.root.get(ctx.cli_args.name, ctx.cli_args.name)
+    name = graph.root.get(name, name)
     if name not in nodes:
         fail("Unknown module: " + name)
     node = nodes[name]
@@ -73,24 +50,39 @@ def _explain(ctx, graph):
         ctx.output.print(node.entry["url"] + " sha256 " + node.entry["sha256"])
     else:
         ctx.output.print(node.entry["git"] + " at " + node.entry["commit"])
-    ctx.output.print("visible cells: " + (sections(manifest, graph)["cell_mappings"][cell(name)] or "(self only)"))
+    ctx.output.print("visible cells: " + (sections(manifest, graph, _SELF_ALIAS)["cell_mappings"][cell(name)] or "(self only)"))
     for owner, version in node.requests:
         ctx.output.print("{} requires {}@{}".format(owner, name, pin_label(version)))
 
-def run(ctx, command, state, index, records = None):
-    graph = _resolve(manifest, index, records)
+def run(ctx, command, state, records, name = "", native = False):
+    def catalog():
+        if "registry" in state["cells"]:
+            index = json.decode(ctx.fs.read_text("registry//index.json"))
+            if _OWNER:
+                # Resolve a producer's short version requests in its publication namespace.
+                prefix = _OWNER + "/"
+                index = {k[len(prefix):]: v for k, v in index.items() if k.startswith(prefix)} | index
+            return index
+        return records.snapshot
+
+    def source(owner, pin):
+        return lookup(records, owner, pin)
+
+    graph = _resolve(manifest, catalog, source)
     if type(graph) == "string":
         fail(graph)
-    if hasattr(graph, "pending"):
-        return graph
-    if command == "resolve":
-        ctx.output.print(render(sections(manifest, graph)))
-    elif command == "check":
-        _check(ctx, sections(manifest, graph), state)
+    if command in ["resolve", "check"]:
+        config = sections(manifest, graph, _SELF_ALIAS)
+        config["_package"] = package(manifest, records, graph.index)
+        if command == "check":
+            _check(ctx, config, state)
+        else:
+            if native:
+                ctx.output.print("BUCK2_LOCK_V1")
+            ctx.output.print(render(config))
     elif command == "graph":
         _graph(ctx, graph)
     elif command == "explain":
-        _explain(ctx, graph)
+        _explain(ctx, graph, name)
     else:
         fail("Unknown command: " + command)
-    return None

@@ -4,7 +4,7 @@ Buckmod resolves a root `MODULE.bzl` into a Buck2 configuration fragment.
 Declare a Git commit, HTTP archive or local checkout directly. Use an
 optional registry for exact versions and published metadata. Commit the lock
 so a fresh checkout can build with ordinary Buck2 commands. Buck2 fetches external cells on first
-use. Reading a source module's manifest during resolution counts as first use.
+use. Reading a direct source module's lock during resolution counts as first use.
 
 A module is a source tree with a Buck2 build. It can contain many
 packages, targets and languages. The application chooses toolchains, platforms
@@ -137,8 +137,9 @@ manifest = module(
 ```
 
 Replace the example URLs and identifiers with verified pins. Each source
-cell supplies its own `MODULE.bzl`. Buckmod follows the public dependencies
-declared in that file. A root `overrides` entry replaces a request across
+tree includes a committed `.buckconfig.d/modules.lock`. Run `./buck2 mod resolve`
+in the producing project when public requirements change. Consumers read
+its public dependency graph from the lock. A root `overrides` entry replaces a request across
 the graph. See [source selection](docs/resolution.md#source-dependencies)
 for local paths, conflicts and the client protocol needed to discover new cells.
 
@@ -160,13 +161,10 @@ buckmod = root,registry
 ```
 
 Generate the lock once and after changing dependencies. Buck2 reads
-configuration before running BXL. Each entry point stages any discovery cells
-and replaces the lock after successful resolution. The file check
-uses the root package to track the lock. An empty root `BUCK` file
-is sufficient with the default build file name.
+configuration before running BXL. The client prepares the source cells in
+one batch and replaces the lock only after resolution succeeds.
 
 ```sh
-test -f BUCK || touch BUCK
 ./buck2 mod resolve
 ./buck2 mod check
 ./buck2 targets calc//...
@@ -224,11 +222,9 @@ See the [client protocol](https://github.com/buckmod/clangup/tree/main/tools/buc
 | `./buck2 mod graph` | Show versions and direct edges, including imported extension outputs. |
 | `./buck2 mod explain calc` | Show the source, visibility mapping and incoming requests. |
 
-The `clangup.2` client supports direct sources and pins known to the root.
-Discovering additional Git or HTTP cells during resolution requires workspace
-command protocol v2. For older clients use the Python 3
-[`./buckmod`](buckmod) launcher in place of `./buck2 mod`. It uses
-`./buck2` by default and accepts a `BUCK2` executable override.
+Use the bundled DotSlash launcher for Workspace Commands v1. The resolver
+reads the root declaration and the public records of direct source pins.
+It can select transitive Git and HTTP cells before downloading their trees.
 Registry-only projects can also call
 `./buck2 bxl buckmod//mod.bxl:resolve` directly to print the lock to stdout.
 The corresponding BXL commands are `:check`, `:graph` and `:explain -- --name calc`.
@@ -254,7 +250,7 @@ publication and the responsibilities of each cell.
 
 [Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
-place `buck2-cpp-starter` (v0.2.0), `rules_cppm`, `rules_cpp_toolchain` and
+place `buck2-cpp-starter` (v0.3.0), `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.
 The standalone library uses GCC. The consuming application chooses Clang.
@@ -276,12 +272,7 @@ repository as `owner/package@version` through GitHub OIDC. A workspace can
 use `deps = {"fmt": "acme/fmt@1.0.0"}` and keep `fmt//:fmt` in BUCK files.
 See [namespace registration and publication](docs/registry.md#publish-from-github).
 
-
-The [publisher](registry/publish.py) validates catalogs using the local
-Starlark files listed in `bootstrap.json`. Only package metadata goes
-into the snapshot.
-Register the resolver group through `catalog.bxl`. The public `validation.bzl`
-exports `check_deps`, `check_entry` and `bind_imports` for checking
-catalog records. The checks return a diagnostic string on failure.
-Pass a copy of the dependencies to `bind_imports`, which adds extension
-edges and returns the visible aliases on success.
+The [publisher](registry/publish.py) reads package locks directly from Git.
+Install GNU gzip to reproduce the release archives. Registry snapshots
+contain verified package metadata. Run `./buck2 mod check` in the producer
+to check that the lock still matches its root declaration.

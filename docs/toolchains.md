@@ -27,7 +27,7 @@ keeps the root's constraint labels private.
 ## Use direct sources
 
 Place the three checkouts under `vendor/`. Point each cell at the directory
-containing its public `MODULE.bzl`. A pinned archive can select the same
+containing its committed `.buckconfig.d/modules.lock`. A pinned archive can select the same
 directory using `strip_prefix`. Keep the root configuration and toolchain
 files described below. Map `buckmod = root` in `[cell_mappings]`.
 
@@ -82,9 +82,9 @@ load("@buckmod//:defs.bzl", "module", "toolchain")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
-    dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.2"},
-    toolchains = [toolchain("buckmod/rules_cpp_toolchain", "0.1.1")],
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
+    dev_deps = {"cpp_devtools": "buckmod/cpp_devtools@0.1.3"},
+    toolchains = [toolchain("buckmod/rules_cpp_toolchain", "0.1.2")],
 )
 ```
 
@@ -94,9 +94,9 @@ the compiler, library and developer tools.
 
 | Record | Additional fields |
 | --- | --- |
-| `buckmod/rules_cppm@0.9.2` | `"platform": ["prelude", "toolchains"]` |
-| `buckmod/rules_cpp_toolchain@0.1.1` | `"toolchain": "cxx", "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
-| `buckmod/cpp_devtools@0.1.2` | `"dev_only": true, "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.2"}, "platform": ["prelude", "toolchains"]` |
+| `buckmod/rules_cppm@0.9.3` | `"platform": ["prelude", "toolchains"]` |
+| `buckmod/rules_cpp_toolchain@0.1.2` | `"toolchain": "cxx", "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.3"}, "platform": ["prelude", "toolchains"]` |
+| `buckmod/cpp_devtools@0.1.3` | `"dev_only": true, "deps": {"rules_cppm": "buckmod/rules_cppm@0.9.3"}, "platform": ["prelude", "toolchains"]` |
 
 The resolver rejects two implementations of the same role. A project
 can register distinct roles together. `toolchains//` sees the root,
@@ -116,7 +116,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.2.0) for a complete workspace.
+detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.3.0) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds
@@ -163,9 +163,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
     toolchains = [clangup(
-        rules = "buckmod/rules_cpp_toolchain@0.1.1",
+        rules = "buckmod/rules_cpp_toolchain@0.1.2",
         compiler = "clang@23.1.8-1",
         host = "x86_64-unknown-linux-gnu",
     )],
@@ -186,9 +186,9 @@ load("@buckmod//extensions:clangup.bzl", "clangup", "sdk")
 host = "x86_64-unknown-linux-gnu"
 manifest = module(
     "app",
-    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.2"},
+    deps = {"rules_cppm": "buckmod/rules_cppm@0.9.3"},
     toolchains = [clangup(
-        rules = "buckmod/rules_cpp_toolchain@0.1.1",
+        rules = "buckmod/rules_cpp_toolchain@0.1.2",
         host = host,
         compiler = "clang@23.1.8-1",
         runtime = "libcxx@23.1.8-1",

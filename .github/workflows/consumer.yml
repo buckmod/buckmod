@@ -67,14 +67,11 @@ jobs:
       - name: Exercise HTTP cells and standalone C++ consumers
         working-directory: buckmod
         run: |
-          export BUCKMOD_SOURCES="$PWD/.." BUCKMOD_TEST_COMMANDS=1
+          export BUCKMOD_SOURCES="$PWD/.."
           python3 -m unittest discover -s tests -v > /tmp/results 2>&1 || { cat /tmp/results; exit 1; }
           cat /tmp/results
           grep -q '^test_inline_tests ' /tmp/results || exit 1
           if grep -q 'skipped=' /tmp/results; then exit 1; fi
-      - name: Resolve transitive source pins with the standalone launcher
-        working-directory: buckmod
-        run: python3 -m unittest discover -s tests -p test_sources.py -k recursive_sources -v
       - name: Exercise Git and registry dependencies in the standalone starter
         working-directory: buckmod
         run: BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests -v

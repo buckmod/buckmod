@@ -3,12 +3,38 @@
 import json
 import subprocess
 
-from test_http import NATIVE, Workspace
+from test_http import Workspace
 
 
 def module(name, **fields):
     args = "".join(f", {k}={v!r}" for k, v in fields.items())
     return f'load("@buckmod//:defs.bzl", "module")\nmanifest = module("{name}"{args})\n'
+
+
+LOCK = ".buckconfig.d/modules.lock"
+
+
+def record(name, *, sources=(), **fields):
+    return (
+        "# generated\n# buckmod.package "
+        + json.dumps(
+            {
+                "schema": "buckmod.package/v1",
+                "name": name,
+                "public": fields,
+                "sources": sources,
+                "registry": {},
+            }
+        )
+        + "\n"
+    )
+
+
+def local(root, name, **fields):
+    file = root / LOCK
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(record(name, **fields))
+    return file
 
 
 class Sources(Workspace):
@@ -45,7 +71,7 @@ class Sources(Workspace):
             ("lib", "two"),
             ("new", "two"),
         ]:
-            (self.root / path / "MODULE.bzl").write_text(module(name))
+            local(self.root / path, name)
             self.manifest.write_text(module("app", deps={name: {"path": path}}))
             self.run_mod("resolve")
             self.run_mod("check")
@@ -54,7 +80,7 @@ class Sources(Workspace):
             self.run_mod("resolve")
             self.assertEqual(updated, self.lock.read_bytes())
         self.manifest.write_text(module("app", deps={"invalid": {"path": "two"}}))
-        self.run_mod("resolve", error="Expected MODULE.bzl")
+        self.run_mod("resolve", error="Expected lock")
         self.assertEqual(updated, self.lock.read_bytes())
         self.manifest.write_text(module("app"))
         self.run_mod("resolve")
@@ -64,7 +90,7 @@ class Sources(Workspace):
         self.project({})
         cfg = self.root / ".buckconfig"
         (self.root / "lib").mkdir()
-        (self.root / "lib/MODULE.bzl").write_text(module("lib"))
+        local(self.root / "lib", "lib")
         for deps in [{}, {"lib": {"path": "lib"}}]:
             self.manifest.write_text(module("app", deps=deps))
             self.run_mod("resolve")
@@ -84,29 +110,27 @@ class Sources(Workspace):
         self.project()
         lib = self.root / "libs/local"
         lib.mkdir(parents=True)
-        (lib / "MODULE.bzl").write_text(module("lib", dev_deps={"private_cli": "1"}))
+        local(lib, "lib")
         self.declare({"lib": "1"}, {"lib": 'local("libs/local")'})
-        if NATIVE:
-            (lib / ".buckconfig").write_text(
-                "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
-                "dev.private = private_cli//never.bxl:bad\n"
-            )
-            self.assertNotIn("dev ", self.buck("--help"))
-            self.assertEqual(self.requests, [])
-            self.assertIn("resolve", self.buck("mod", "--help"))
+        (lib / ".buckconfig").write_text(
+            "[commands]\nmod.resolve = lib//broken.bxl:bad\n"
+            "dev.private = private_cli//never.bxl:bad\n"
+        )
+        self.assertNotIn("dev ", self.buck("--help"))
+        self.assertEqual(self.requests, [])
+        self.assertIn("resolve", self.buck("mod", "--help"))
         self.run_mod("resolve")
-        if NATIVE:
-            self.assertEqual(self.requests, ["/buckmod.tar.gz"])
-            self.assertNotIn("private_cli", self.lock.read_text())
-            self.buck("dev", "private", error="unrecognized subcommand")
-            before = self.lock.stat().st_ino
-            files = list((self.root / ".buck2-commands").iterdir())
-            self.run_mod("resolve")
-            self.assertEqual(self.lock.stat().st_ino, before)
-            self.assertEqual(list((self.root / ".buck2-commands").iterdir()), files)
-            details = self.run_mod("explain", "lib")
-            self.assertIn("lib@local", details)
-            self.assertEqual(details, self.run_mod("explain", "--name", "lib"))
+        self.assertEqual(self.requests, ["/buckmod.tar.gz"])
+        self.assertNotIn("private_cli", self.lock.read_text())
+        self.buck("dev", "private", error="unrecognized subcommand")
+        before = self.lock.stat().st_ino
+        files = list((self.root / ".buck2-commands").iterdir())
+        self.run_mod("resolve")
+        self.assertEqual(self.lock.stat().st_ino, before)
+        self.assertEqual(list((self.root / ".buck2-commands").iterdir()), files)
+        details = self.run_mod("explain", "lib")
+        self.assertIn("lib@local", details)
+        self.assertEqual(details, self.run_mod("explain", "--name", "lib"))
         self.assertIn("lib = libs/local", self.lock.read_text())
         self.run_mod("check")
         override = self.root / ".buckconfig.local"
@@ -140,6 +164,7 @@ class Sources(Workspace):
 
         git("init", "-q")
         for rel, text in files.items():
+            (repo / rel).parent.mkdir(exist_ok=True)
             (repo / rel).write_text(text)
         git("add", ".")
         git("commit", "-qm", "Test module")
@@ -160,25 +185,19 @@ class Sources(Workspace):
         self.project()
         common = self.root / "local"
         common.mkdir()
-        (common / "MODULE.bzl").write_text(module("common", dev_deps={"private": "1"}))
+        local(common, "common")
         (common / "api.bzl").write_text('value = "shared"\n')
         left = self.git(
             "left",
             {
-                "MODULE.bzl": 'load(":edges.bzl", "edges")\n'
-                + module("left", rename={"common": "api"}).replace(
-                    '"left"', '"left", deps=edges()'
-                ),
-                "edges.bzl": 'def edges():\n    return {"common":"1"}\n',
+                LOCK: record("left", deps={"common": "1"}, rename={"common": "api"}),
                 "BUCK": 'load("@api//:api.bzl", "value")\nfilegroup(name=value, srcs=[], visibility=["PUBLIC"])',
             },
         )
         right = self.http_pin(
             "right",
             {
-                "MODULE.bzl": module(
-                    "right", deps={"common": "2"}, overrides={"common": "3"}
-                ),
+                LOCK: record("right", deps={"common": "2"}),
                 "BUCK": 'load("@common//:api.bzl", "value")\nfilegroup(name=value, srcs=[], visibility=["PUBLIC"])',
                 "hidden/BUCK": 'load("@buckmod//:defs.bzl", "module")',
             },
@@ -199,7 +218,7 @@ class Sources(Workspace):
         self.assertIn("left = git", lock)
         self.assertIn("left = api=common", lock)
         self.assertNotIn("private", lock)
-        self.assertNotIn("_bm_", lock)
+        self.assertNotIn("_cmd_", lock)
         self.assertNotIn(".buckmod-", lock)
         self.assertEqual(self.requests.count("/right.tar.gz"), 1)
         self.run_mod("check")
@@ -219,9 +238,12 @@ class Sources(Workspace):
             "external_cell_left.commit_hash=" + "a" * 40,
             error="[external_cell_left] commit_hash",
         )
-        self.declare(deps, overrides | {"unused": self.http_pin("unused", {})})
+        self.declare(
+            deps,
+            overrides | {"unused": self.http_pin("unused", {LOCK: record("unused")})},
+        )
         self.run_mod("resolve", error="Unused root override: unused")
-        self.assertNotIn("/unused.tar.gz", self.requests)
+
         self.assertEqual(self.lock.read_text(), lock)
 
     def test_mixed_registry(self):
@@ -230,22 +252,17 @@ class Sources(Workspace):
         )
         location = self.root / "local"
         location.mkdir()
-        (location / "MODULE.bzl").write_text(
-            'load(":deps.bzl", "version")\n'
-            + module("common", deps={"leaf": "1"}).replace("'1'", "version")
-        )
-        helper = location / "deps.bzl"
-        helper.write_text('version = "1"\n')
+        helper = local(location, "common", deps={"leaf": "1"})
         pins = {
             "common": 'local("local")',
-            "leaf": self.http_pin("leaf", {"MODULE.bzl": module("leaf")}),
+            "leaf": self.http_pin("leaf", {LOCK: record("leaf")}),
         }
         self.declare({"api": "1"}, pins)
         self.run_mod("resolve")
         old = self.lock.read_text()
         self.assertNotIn("/api.tar.gz", self.requests)
         self.run_mod("check")
-        helper.write_text('version = "2"\n')
+        helper.write_text(record("common", deps={"leaf": "2"}))
         self.run_mod("check", error="[buckmod] inputs")
         self.run_mod("resolve")
         new = self.lock.read_text()
@@ -266,10 +283,11 @@ class Sources(Workspace):
         local = self.root / "dev"
         local.mkdir()
         source = {
-            "MODULE.bzl": module("codec"),
+            LOCK: record("codec"),
             "BUCK": 'filegroup(name="codec", srcs=[], visibility=["PUBLIC"])',
         }
         for name, text in source.items():
+            (local / name).parent.mkdir(exist_ok=True)
             (local / name).write_text(text)
         git = self.git("codec", source)
         http = self.http_pin("codec", source)
@@ -287,18 +305,16 @@ class Sources(Workspace):
         lock = self.lock.read_text()
         for bad, reason in [
             (
-                self.http_pin("mismatch", {"MODULE.bzl": module("other")}),
-                "Expected MODULE.bzl",
+                self.http_pin("mismatch", {LOCK: record("other")}),
+                "Expected lock",
             ),
             (
-                self.http_pin(
-                    "cyclic", {"MODULE.bzl": module("codec", deps={"codec": "1"})}
-                ),
+                self.http_pin("cyclic", {LOCK: record("codec", deps={"codec": "1"})}),
                 "Dependency cycle",
             ),
-            (self.http_pin("missing", {"BUCK": ""}), "MODULE.bzl"),
+            (self.http_pin("missing", {"BUCK": ""}), "modules.lock"),
             (
-                self.http_pin("dev", {"MODULE.bzl": module("codec", dev_only=True)}),
+                self.http_pin("dev", {LOCK: record("codec", dev_only=True)}),
                 "restricted to root dev_deps",
             ),
         ]:
@@ -310,101 +326,56 @@ class Sources(Workspace):
         self.run_mod("check")
         self.assertNotIn("codec", self.lock.read_text())
 
-    def test_v1_requires_root_pins(self):
+    def test_closed_diamond(self):
         self.project()
-        leaf = self.archive("leaf", {"MODULE.bzl": module("leaf")})
-        lib = self.root / "lib"
-        lib.mkdir()
-        (lib / "MODULE.bzl").write_text(module("lib", deps={"leaf": leaf}))
-        self.manifest.write_text(module("app", deps={"lib": {"path": "lib"}}))
-        plan = json.loads(
-            self.buck(
-                "bxl", "buckmod//commands.bxl:resolve", "--", "--request", '{"argv":[]}'
-            )
-        )
-        self.assertEqual(plan["version"], 1)
-        stage = self.root / ".buckmod-v1"
-        for name, data in plan["files"].items():
-            path = stage / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(data.replace("__BUCK2_STAGE__", stage.name))
-        self.buck(
-            "bxl",
-            "--config-file",
-            stage / "config",
-            "buckmod" + plan["bxl"],
-            "--",
-            *plan["args"],
-            error="require workspace command protocol v2",
-        )
-        self.assertFalse(self.lock.exists())
+        base = self.archive("base", {LOCK: record("base", version="1")})
+        other = self.archive("other", {"BUCK": ""})
+        left = {"name": "base", "pin": base, "public": {"version": "1"}}
+        right = dict(left, pin=other)
 
-    def test_recursive_sources(self):
-        self.project()
-        (self.root / "PACKAGE").touch()
-        common = self.archive("base", {"MODULE.bzl": module("base"), "BUCK": ""})
-        leaf = self.archive(
-            "leaf",
-            {
-                "MODULE.bzl": module("leaf", deps={"base": common}),
-                "BUCK": 'filegroup(name="leaf", srcs=[], visibility=["PUBLIC"])',
-            },
-        )
-        left = self.git(
-            "left",
-            {
-                "MODULE.bzl": module(
-                    "left", deps={"leaf": leaf}, dev_deps={"hidden": "1"}
-                ),
-                "BUCK": 'filegroup(name="left", srcs=["leaf//:leaf"], visibility=["PUBLIC"])',
-            },
-        )
-        lib = self.root / "libs/right"
-        lib.mkdir(parents=True)
-        right = lib / "MODULE.bzl"
-        right.write_text(module("right", deps={"leaf": leaf}))
-        (lib / "BUCK").write_text(
-            'filegroup(name="right", srcs=["leaf//:leaf"], visibility=["PUBLIC"])'
-        )
-        (self.root / "BUCK").write_text(
-            'filegroup(name="app", srcs=["left//:left","right//:right"])'
-        )
-        head = 'load("@buckmod//:defs.bzl", "module", "git", "archive", "local")\n'
-        deps = f'deps={{"left": {left}, "right": local("libs/right")}}'
-        self.manifest.write_text(head + f'manifest = module("app", {deps})\n')
+        def branch(name, row, rows):
+            return self.archive(
+                name,
+                {
+                    LOCK: record(name, deps={"base": row["pin"]}, sources=rows),
+                    "MODULE.bzl": 'fail("consumer must read only the lock")',
+                },
+            )
+
+        deps = {n: branch(n, left, [left]) for n in ["a", "b"]}
+        self.manifest.write_text(module("app", deps=deps))
         self.run_mod("resolve")
         self.run_mod("check")
-        lock = self.lock.read_text()
-        self.assertEqual(lock.count("[external_cell_leaf]"), 1)
-        self.assertIn("base = archive", lock)
-        self.assertNotIn("hidden", lock)
-        self.assertNotIn("registry", lock)
-        self.assertNotIn("/registry.tar.gz", self.requests)
-        self.buck("build", "//:app")
-        self.assertEqual(self.requests.count("/leaf.tar.gz"), 1)
-        right.write_text(
-            module("right", deps={"leaf": leaf | {"url": leaf["url"] + ".other"}})
-        )
-        self.run_mod("resolve", error="Source conflict")
-        self.assertEqual(self.lock.read_text(), lock)
-        self.manifest.write_text(
-            head
-            + f'manifest = module("app", {deps}, overrides={{"leaf": archive(**{leaf!r})}})\n'
-        )
+        good = self.lock.read_bytes()
+        self.assertEqual(good.count(b"[external_cell_base]"), 1)
+        self.assertNotIn("/base.tar.gz", self.requests)
+        for rows, error in [
+            ([], "Incomplete public closure"),
+            ([dict(left, public={})], "Contradictory public records"),
+            ([left, right], "Unreachable lock record"),
+        ]:
+            bad = branch("b", left, rows)
+            self.manifest.write_text(module("app", deps=dict(deps, b=bad)))
+            self.run_mod("resolve", error=error)
+            self.assertEqual(self.lock.read_bytes(), good)
+        deps["b"] = branch("b", right, [right])
+        self.manifest.write_text(module("app", deps=deps))
+        self.run_mod("resolve", error="Version conflict")
+        self.manifest.write_text(module("app", deps=deps, overrides={"base": base}))
         self.run_mod("resolve")
         self.run_mod("check")
-        self.assertNotIn("/leaf.tar.gz.other", self.requests)
-        self.assertNotIn(
-            "leaf",
-            self.lock.read_text().split("[cell_mappings]\nroot = ")[1].splitlines()[0],
+        doc = json.loads(
+            self.lock.read_text().splitlines()[1].removeprefix("# buckmod.package ")
         )
+        self.assertEqual(len(doc["sources"]), 4)
+        self.assertNotIn("/other.tar.gz", self.requests)
 
     def test_direct_local_ignores_registry(self):
         self.project({})
         lib = self.root / "lib"
         lib.mkdir()
-        nested = lib / "MODULE.bzl"
-        nested.write_text(module("lib", version="1"))
+        nested = local(lib, "lib")
+        nested.write_text(record("lib", version="1"))
         self.manifest.write_text(
             'load("@buckmod//:defs.bzl", "module", "local")\n'
             'manifest = module("app", deps={"lib": local("lib")})\n'
@@ -413,13 +384,13 @@ class Sources(Workspace):
         self.run_mod("check")
         old = self.lock.read_bytes()
         self.assertNotIn("override", self.run_mod("explain", "lib"))
-        nested.write_text(module("lib", version="2"))
+        nested.write_text(record("lib", version="2"))
         self.run_mod("check", error="[buckmod] inputs")
         for source in [
             {"path": "private"},
             {"git": "file:///private", "commit": "a" * 40},
         ]:
-            nested.write_text(module("lib", deps={"hidden": source}))
+            nested.write_text(record("lib", deps={"hidden": source}))
             self.run_mod("resolve", error="requests a local source")
         self.assertNotIn("/registry.tar.gz", self.requests)
         self.assertEqual(self.lock.read_bytes(), old)

@@ -56,18 +56,17 @@ a cell used only when Buck2 loads a package.
 Use `git(remote, commit=...)`, `archive(url, sha256=..., strip_prefix=...)`
 or `local("libs/name")` from `@buckmod//:defs.bzl` directly in `deps`,
 `dev_deps` and toolchain registrations. A string requests an exact version.
-Each source tree needs a matching `manifest = module(...)` in `MODULE.bzl`.
-A direct source can satisfy an exact version if its manifest declares that
+Each source tree needs a committed format 4 `.buckconfig.d/modules.lock`.
+A direct source can satisfy an exact version if its public record declares that
 version. Use root `overrides` for graph-wide replacements. Confirm transitive
 local paths and file Git origins at the root. Keep local paths project-relative.
 Use `local_paths` to keep a registry record's edges while editing its files.
 
 A source-only workspace can omit the registry cell and map `buckmod = root`.
 The root can pass explicit clangup release records via `releases`. See
-[direct toolchains](../../../docs/toolchains.md#use-direct-sources). For
-newly discovered transitive Git and HTTP cells use a protocol v2 launcher
-or the matching `./buckmod` script on older clients. Keep the whole command
-sequence on the same resolver revision.
+[direct toolchains](../../../docs/toolchains.md#use-direct-sources). Run `./buck2 mod resolve` in
+each producer and check its lock before tagging. Workspace Commands v1 reads
+the root pins in one batch. Transitive source edges come from their locks.
 
 ## Bootstrap or publish
 
@@ -112,10 +111,9 @@ namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
 qualified selectors before switching an older starter to the registry.
 
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
-`buck2-cpp-starter` v0.2.0 and the three C++ rule repositories,
+`buck2-cpp-starter` v0.3.0 and the three C++ rule repositories,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
-working trees. Set `BUCK2` to the absolute path of the patched client and
-`BUCKMOD_TEST_COMMANDS=1` to test the native CLI. Run
+working trees. Set `BUCK2` to the absolute path of the patched client to override the bundled launcher. Run
 `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests`
 in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.

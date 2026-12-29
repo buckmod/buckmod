@@ -18,7 +18,7 @@ def check_deps(deps, sources = False, identities = False):
     if type(deps) != "dict":
         return "Expected a dependency dictionary"
     for name, version in deps.items():
-        if not (identities and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_bm_") or name.startswith("_bmr_")):
+        if not (identities and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_cmd_") or name.startswith("_bmr_")):
             return "Invalid or reserved cell name: " + repr(name)
         if sources and type(version) == "dict":
             error = check_source(version)
@@ -184,11 +184,11 @@ def bind_imports(owner, deps, use_repo, rename, platform, outputs):
     if "/" in owner:
         # A published cell can refer to itself using its source repository name.
         own = owner.split("/")[-1]
-        if own not in _RESERVED and not own.startswith("_bmr_") and not own.startswith("_bm_"):
+        if own not in _RESERVED and not own.startswith("_bmr_") and not own.startswith("_cmd_"):
             aliases[own] = owner
     for name in sorted(deps):
         local = rename.get(name, name)
-        if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_") or local.startswith("_bm_"):
+        if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_") or local.startswith("_cmd_"):
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:
             return "Duplicate dependency alias: " + local

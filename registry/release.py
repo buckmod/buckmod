@@ -9,8 +9,9 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from registry.metadata import project_manifests
 from registry.protocol import digest, encode, token
-from registry.publish import checkout, pack, project_manifests
+from registry.publish import checkout, pack
 from registry.transport import USER_AGENT
 
 ORIGIN = "https://registry.buckmod.dev"

@@ -26,8 +26,15 @@ manifest = module(
 ```
 
 Publish dependencies first. The [release client](../registry/release.py)
-extracts the public manifest from the exact Git commit being archived.
-Use a self-contained declaration that can load `@buckmod//:defs.bzl`.
+reads the public record from the tagged `.buckconfig.d/modules.lock`.
+Run `./buck2 mod resolve`, check the result with `./buck2 mod check` in CI
+and commit the lock before tagging. The Worker streams the archive, verifies
+the package name, version and declared metadata, and checks each reachable
+dependency against registry history before binding a name or advancing
+the snapshot. The publisher never evaluates package Starlark.
+
+Set `owner = acme` in the producer's `[buckmod]` section to resolve short
+version requests against the `acme` namespace in a pinned index.
 A bare exact dependency in a published manifest resolves relative to
 the package owner. For example, `{"fmt": "1.0.0"}` in `acme/log` publishes
 `{"fmt": "acme/fmt@1.0.0"}`. Write the full selector to use another owner.
@@ -155,7 +162,7 @@ supplies direct dependencies, platform bindings and any root-only role.
 
 
 Set `"manifest": true` alongside a pinned Git source to derive the public
-contract from its `MODULE.bzl`. The publisher validates the module name
+contract from its committed lock. The publisher validates the module name
 and exact version and projects public edges. For packages that only
 provide build files, declare the public metadata beside `source`.
 
@@ -181,7 +188,7 @@ python3 -m tools.bootstrap ../demo --registry http://127.0.0.1:8137
 
 Use `--base-url` for a shared endpoint. Its value determines the URLs for
 Git archives in the index. The [publisher](../registry/publish.py) uses the
-local Buckmod validator to check native manifests, aliases, dependency
+public lock record to check package identities, aliases, dependency
 roles and cycles. It emits package archives, the snapshot and the version
 history, then replaces `latest.json`. Configure the server to revalidate
 the pointer and retain immutable objects for locked projects.
@@ -215,7 +222,7 @@ BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py -v
 ```
 
-Check out `buck2-cpp-starter` at v0.2.0 alongside the three rule repositories.
+Check out `buck2-cpp-starter` at v0.3.0 alongside the three rule repositories.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The snapshot tests start a temporary

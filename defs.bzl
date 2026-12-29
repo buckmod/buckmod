@@ -38,7 +38,7 @@ def _pin(cell):
         for k in ["git_origin", "commit_hash", "object_format", "url", "sha256", "strip_prefix"]
     ]
 
-_REGISTRY = _pin("registry")
+_REGISTRY = _pin("registry") + [read_root_config("buckmod", "owner", "")]
 _RESOLVER = _pin("buckmod")
 
 def _sorted(d: dict):
@@ -82,6 +82,7 @@ def module(
         public["toolchain"] = toolchain_role
     inputs = struct(
         fields = fields,
+        public = public,
         extensions = {k: extensions[k].version for k in sorted(extensions)},
         toolchains = [
             (t.name, t.version, t.revision, t.inputs) if t.releases == None else

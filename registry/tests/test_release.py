@@ -4,12 +4,46 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from registry.metadata import package, verify_snapshots
 from registry.protocol import digest
 from registry.release import Client
 from registry.transport import USER_AGENT
 
 
 class Release(unittest.TestCase):
+    def test_lock_is_data(self):
+        record = b'{"schema":"buckmod.package/v1","name":"lib","public":{"version":"1"},"registry":{},"sources":[]}'
+
+        def files(doc):
+            return {
+                "MODULE.bzl": (b'fail("never execute")', False),
+                ".buckconfig.d/modules.lock": (
+                    b"# generated\n# buckmod.package " + doc + b"\n",
+                    False,
+                ),
+            }
+
+        self.assertEqual(package("owner/lib@1", files(record)), ({}, {}))
+        for invalid in (
+            record.replace(b'"lib"', b'"other"'),
+            record.replace(b'"version":"1"', b'"version":"1","version":"1"'),
+            record.replace(b'"sources":[]', b'"sources":[{}]'),
+        ):
+            with self.assertRaises(ValueError):
+                package("owner/lib@1", files(invalid))
+
+    def test_registry_closure(self):
+        leaf = {"sha256": "a" * 64, "url": "https://example.org/leaf"}
+        index = {"app@1": {"deps": {"leaf": "1"}}, "leaf@1": leaf}
+        verify_snapshots(index, {"app@1": {"leaf@1": leaf}})
+        for snapshot in (
+            {},
+            {"leaf@1": dict(leaf, sha256="b" * 64)},
+            {"app@1": {}, "leaf@1": leaf},
+        ):
+            with self.assertRaises(ValueError):
+                verify_snapshots(index, {"app@1": snapshot})
+
     def test_publish(self):
         archive = b"module"
         calls = []

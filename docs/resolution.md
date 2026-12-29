@@ -32,8 +32,8 @@ different alias for a same-named dependency. Use `mod explain` with a root
 alias or the full identity. Extension hooks see the full identity.
 
 The same selectors work in `dev_deps` and toolchain registrations.
-Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.1")` or pass
-`rules = "buckmod/rules_cpp_toolchain@0.1.1"` to the clangup extension.
+Use `toolchain("buckmod/rules_cpp_toolchain", "0.1.2")` or pass
+`rules = "buckmod/rules_cpp_toolchain@0.1.2"` to the clangup extension.
 The toolchain role still selects the workspace alias such as `cxx_rules`.
 
 ## Root declaration
@@ -79,7 +79,7 @@ manifest = module(
   `["buckmod", "prelude", "toolchains"]`. The resolver's own example uses
   `registry` in place of `buckmod` because the example hosts the resolver.
 
-A Git library's public manifest determines its direct dependencies and
+A Git library's public lock record determines its direct dependencies and
 `platform` imports. In a C++ starter, [declare both platform cells](toolchains.md#share-a-library-through-git)
 so that its `PACKAGE` can load the consuming toolchain. The consuming
 root owns the launcher, command registrations and selected compiler.
@@ -145,8 +145,8 @@ It must list `codec` in its own `deps` to import that cell directly.
 
 A source tree supplies its name and public edges at the cell root. The Git
 cell root is the repository root. For an archive, `strip_prefix` selects
-the directory containing `MODULE.bzl`. A manifest can load helpers from
-its own cell and Buckmod. Only use trusted sources. For example, a library
+the directory containing `.buckconfig.d/modules.lock`. Regenerate and commit
+the producer lock after changing its public declaration. For example, a library
 can declare its own remote pin.
 
 ```python
@@ -176,7 +176,7 @@ or `local` and records its fetch settings.
 
 A local path is relative to the workspace root. Both `local(...)` and
 `file:///` Git origins require a matching root pin or an override. This
-keeps a downloaded manifest from selecting directories on the consumer's
+keeps a producer lock from selecting directories on the consumer's
 machine. Use `local_paths` to replace files while retaining a registry
 record's edges. For a source cell use `local(...)` to read its own edges.
 
@@ -217,18 +217,14 @@ the same settings as `:resolve`. It checks the following views of that selection
 | Root `.buckconfig.d/modules.lock` | Any difference from the generated file, including extra sections, duplicate keys, whitespace and changes hidden by another configuration layer. |
 
 [Command groups](../README.md#workspace-commands) follow the root cell mapping.
-Only the consuming workspace registers groups. A source dependency's
-`MODULE.bzl` loads the consuming resolver during discovery, so every symbol
-it imports must exist in that resolver, including symbols used only for local
-development. Published registry records carry the public metadata directly.
+Only the consuming workspace registers groups. Buckmod reads a dependency's
+public record as data. The producer can load local helpers and register
+commands that the consuming workspace does not have.
 
-The file check uses a Buck2 source artifact and a BXL dynamic action.
-Keep a build file at the project root so Buck2 can assign the lock to a
-package. The default name is `BUCK`. Register an execution platform for
-the action, for example `prelude//platforms:default` in
-`[build] execution_platforms`. Platform resolution can load rules imported
-by the root `PACKAGE`. Application targets and their source archives stay
-lazy. Buck2 verifies archive contents on first use.
+Buck2 tracks the lock with `ctx.fs.read_text`. This works before loading
+the root package or configuring an execution platform. A source dependency
+can change a local helper without changing its public requirements. Regenerate
+the producer lock first so a consumer sees any resulting dependency changes.
 
 The `inputs` field summarizes root declarations, extension versions,
 toolchain revisions and arguments, the resolver pin and any consumed registry pin, and source
@@ -284,19 +280,28 @@ The actual rule call stays in the library's BUCK file.
 Buck2 fixes the cell map before BXL executes, and Starlark resolves
 `load()` before calling a macro. Keep all extension imports in the
 bootstrap environment. Use an explicit lock update when adding a cell.
-The client asks BXL for a temporary cell table.
-The resolver loads each batch of reachable manifests with ordinary
-Starlark loads. This avoids evaluating a root `PACKAGE` that may depend
-on the toolchain being resolved. A source graph can request registry
-metadata when a version or toolchain needs it. Registry-backed packages
-can defer source downloads until the build. The checker captures the
-original cell table and effective settings before staging any cells.
+Workspace Commands v1 lets a command prepare one temporary cell table.
+Buckmod evaluates the root declaration and asks the client to mount its
+source pins, including overrides. Buck2 fetches each cell through the
+ordinary external cell mechanism. The same BXL entry then reads the
+producer locks with `ctx.fs.read_text`. It checks the root digest again
+and returns the result. A graph with no source pins completes in one call.
 
-Workspace command protocol v2 lets the resolver add newly discovered
-remote cells to the next request. Protocol v1 can load additional manifests
-from the initial cell table. With a v1 client, use the matching `./buckmod`
-Python launcher for new transitive sources or declare those pins in root
-`overrides`. Only the final lock affects subsequent builds.
+Format 4 places a `# buckmod.package` JSON record on the second line of
+the native configuration file. Its `public` field preserves the original
+requirements, `sources` carries portable transitive pins and their public
+edges, and `registry` carries reachable exact versions. Each source branch
+must supply its own transitive pins. Buckmod merges matching records by
+identity and pin. Two branches may request different revisions of one
+library. The consuming root resolves that conflict with an override.
+A contradictory description of the same pin fails before replacement.
+
+Root development tools, compiler registrations and local substitutions
+stay in the producer's private settings. A source-only consumer can use
+the embedded registry records. An explicit snapshot controls version
+selection when configured. Supply a root pin or a catalog for any exact
+version missing from the public record. Generated configuration and
+build files remain separate trust boundaries. Review sources before building.
 
 With [workspace commands](../README.md#workspace-commands), the client
 runs these requests over one connection under a single build ID. It
@@ -306,14 +311,9 @@ command from a private development tool. When an application consumes
 that library, only the application's registrations apply. Resolving the
 library's public dependencies never requires that private tool.
 
-The client stores generated Starlark and configuration inputs under
-`.buck2-commands/<digest>/`. Buck2 must be able to read them as sources.
-Ignore the directory in Git and keep it visible to Buck2. Repeating a
-query reuses matching files. Old snapshots can be removed when no command
-is running. Only `mod.resolve` in the example has an output registration.
-The client checks the original lock for concurrent edits before replacing
-it and preserves the file when its contents match. The Python launcher
-uses a temporary directory and separate invocations for the same steps.
+The client caches completion hints under `.buck2-commands/`.
+Ignore it in Git. Only `mod.resolve` writes the registered lock. It checks
+for concurrent edits and preserves the file when its contents match.
 
 One extension can return several version requests. The resolver selects
 them all, but each caller sees only the ones named in its own `use_repo`.
@@ -336,9 +336,8 @@ publishing a library, its `PACKAGE` and `BUCK` files must load successfully
 with only the declared dependencies. Starlark resolves top-level imports
 even when a later function would skip the call.
 
-During discovery, a previous managed cell whose directory has been reused
-under a new name moves to a temporary mount for that request. The committed
-lock remains active for builds and verification. Empty graphs and graphs
+When a local path already belongs to a managed cell, the client reuses
+that cell for the read. Empty graphs and graphs
 fully supplied by sources and explicit SDK records skip the registry.
 Selecting a registry version or requesting its artifact catalog includes
 the snapshot pin in the lock.

@@ -3,19 +3,18 @@
 
 import argparse
 import graphlib
-import gzip
 import hashlib
 import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from registry.metadata import project_manifests, verify_snapshots
 from registry.protocol import (
     ROOT,
     encode,
@@ -85,7 +84,9 @@ def pack(files):
             info.size = len(data)
             info.mode = 0o755 if executable else 0o644
             tar.addfile(info, io.BytesIO(data))
-    return gzip.compress(buf.getvalue(), compresslevel=9, mtime=0)
+    # Use the same encoder on publisher and mirror hosts. Python builds may
+    # link different zlib implementations and emit different gzip headers.
+    return subprocess.check_output(["gzip", "-n", "-9", "-c"], input=buf.getvalue())
 
 
 def publish_file(path, data):
@@ -111,89 +112,8 @@ def validate_pin(pin):
             token(part)
 
 
-def project_manifests(index, native):
-    """Validate the catalog in an isolated workspace before publication."""
-    buck = ROOT / "buck2"
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
-        cells = ["[cells]", "root = .", "buckmod = resolver"]
-        mappings = ["[cell_mappings]", "buckmod ="]
-        loads = []
-        records = []
-        for i, (key, files) in enumerate(sorted(native.items())):
-            cell = f"pkg{i}"
-            cells.append(f"{cell} = {cell}")
-            mappings.append(f"{cell} = buckmod")
-            for path, (data, _) in files.items():
-                if Path(path).is_absolute() or ".." in Path(path).parts:
-                    raise ValueError("invalid module source path")
-                out = work / cell / path
-                out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_bytes(data)
-            loads.append(f'load("@{cell}//:MODULE.bzl", m{i} = "manifest")')
-            records.append(f'    "{key}": m{i},')
-        (work / "sources.bzl").write_text(
-            "\n".join(loads + ["sources = {", *records, "}", ""])
-        )
-        (work / ".buckconfig").write_text(
-            "\n".join(
-                cells
-                + mappings
-                + [
-                    "[buck2]",
-                    "strict_cell_mappings = true",
-                    "[cell_mappings]",
-                    "root = "
-                    + ",".join(["buckmod"] + [f"pkg{i}" for i in range(len(native))]),
-                    "",
-                ]
-            )
-        )
-        (work / "index.json").write_bytes(encode(index))
-        (work / "validate.bxl").write_bytes(
-            (ROOT / "registry/validate.bxl").read_bytes()
-        )
-        # The validator uses this checkout's public Starlark API.
-        for name in load(ROOT / "bootstrap.json"):
-            src = ROOT / token(name)
-            dest = work / "resolver" / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_dir():
-                shutil.copytree(src, dest)
-            else:
-                shutil.copyfile(src, dest)
-        try:
-            result = subprocess.run(
-                [buck, "bxl", "//validate.bxl:check"],
-                check=False,
-                cwd=work,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            if result.returncode:
-                raise ValueError("invalid registry metadata: " + result.stderr)
-            public = json.loads(result.stdout, object_pairs_hook=unique)
-            if public.keys() != native.keys():
-                raise ValueError("incomplete module projections")
-            for key, metadata in public.items():
-                index[key].update(metadata)
-        finally:
-            subprocess.run(
-                [buck, "kill"], check=False, cwd=work, capture_output=True, timeout=30
-            )
-
-    for key, entry in index.items():
-        if "/" in key and "deps" in entry:
-            owner = key.split("/")[0]
-            entry["deps"] = {
-                alias: version if "@" in version else f"{owner}/{alias}@{version}"
-                for alias, version in entry["deps"].items()
-            }
-
-
 def validate_catalog(index, native):
-    project_manifests(index, native)
+    snapshots = project_manifests(index, native)
     # Different versions of a package can belong to unrelated application graphs.
     edges = graphlib.TopologicalSorter()
     for owner, entry in index.items():
@@ -211,6 +131,8 @@ def validate_catalog(index, native):
         raise ValueError(
             "Dependency cycle: " + " -> ".join(reversed(exc.args[1]))
         ) from exc
+
+    verify_snapshots(index, snapshots)
 
 
 def check_releases(history, candidate):

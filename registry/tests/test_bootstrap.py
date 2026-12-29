@@ -241,6 +241,11 @@ class Bootstrap(test_registry.Workspace):
             'load("@buckmod//:defs.bzl", "module")\n'
             'manifest = module("lib", platform = ["prelude", "toolchains"])\n'
         )
+        (lib / ".buckconfig.d").mkdir()
+        (lib / ".buckconfig.d/modules.lock").write_text(
+            '# generated\n# buckmod.package {"schema":"buckmod.package/v1","name":"lib",'
+            '"public":{"platform":["prelude","toolchains"]},"sources":[],"registry":{}}\n'
+        )
         (lib / "BUCK").write_text(
             'genrule(name = "mode", out = "mode", cmd = select({'
             '"toolchains//:asan": "echo address > $OUT", '

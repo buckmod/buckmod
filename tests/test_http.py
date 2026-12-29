@@ -15,7 +15,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUCK = Path(os.environ.get("BUCK2", ROOT / "buck2")).resolve()
-NATIVE = os.environ.get("BUCKMOD_TEST_COMMANDS") == "1"
 COMMANDS = """[command_groups]
 mod = buckmod//catalog.bxl:commands
 
@@ -84,29 +83,7 @@ class Workspace(unittest.TestCase):
         return p.stdout
 
     def run_mod(self, *args, error=None):
-        if NATIVE:
-            return self.buck("mod", *args, error=error)
-        p = subprocess.run(
-            [ROOT / "buckmod", *args],
-            check=False,
-            cwd=self.root,
-            text=True,
-            timeout=90,
-            env={
-                **os.environ,
-                "BUCK2": str(BUCK),
-                "NO_PROXY": "127.0.0.1",
-                "no_proxy": "127.0.0.1",
-            },
-            capture_output=True,
-        )
-        self.assertEqual([], list(self.root.glob(".buckmod-*")))
-        if error:
-            self.assertNotEqual(p.returncode, 0, args)
-            self.assertIn(error, p.stderr, p.stderr)
-        else:
-            self.assertEqual(p.returncode, 0, p.stderr)
-        return p.stdout
+        return self.buck("mod", *args, error=error)
 
     def resolver(self):
         files = []
@@ -152,7 +129,7 @@ target_platform_detector_spec = target://...->prelude//platforms:default
         for name, pin in [("buckmod", resolver), ("registry", catalog)]:
             config += f"[external_cell_{name}]\n"
             config += "".join(f"{key} = {value}\n" for key, value in pin.items())
-        return COMMANDS + config if NATIVE else config
+        return COMMANDS + config
 
 
 class RegistryTest(Workspace):

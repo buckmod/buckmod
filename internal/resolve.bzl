@@ -25,7 +25,7 @@ def _select(m, name, request):
 
 def _manifest_error(name, source, record):
     if record["name"] != name.split("/")[-1]:
-        return "Expected MODULE.bzl to declare {}. Got {}".format(name, record["name"])
+        return "Expected lock to declare {}. Got {}".format(name, record["name"])
     if record.get("pin", source) != source:
         return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
     public = record["public"]
@@ -47,13 +47,11 @@ def _source_error(m, owner, name, source):
     return None
 
 def _expand(m, index, pending, nodes, records, allowed = None):
-    # Each round consumes at least one known record or requests another batch.
-    for _ in range(len(index or {}) + len(records or {}) + 2):
+    for _ in range(4096):
         if not pending:
             return None
         frontier = pending
         pending = []
-        missing = {}
         for owner, name, requested in frontier:
             if name == m.name:
                 return "{} depends on the root module {}".format(owner, name)
@@ -66,14 +64,9 @@ def _expand(m, index, pending, nodes, records, allowed = None):
                 error = _source_error(m, owner, name, source)
                 if error:
                     return error
-                if records == None:
-                    return "Source dependencies need staged resolution. Run ./buck2 mod resolve."
-                if name in missing and missing[name] != source:
-                    return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
-                if name not in records:
-                    missing[name] = source
-                    continue
-                record = records[name]
+                record = records(name, source)
+                if record == None:
+                    return "Missing source record for " + name + ". Declare a root pin or regenerate the producer lock."
                 error = _manifest_error(name, source, record)
                 if error:
                     return error
@@ -96,12 +89,10 @@ def _expand(m, index, pending, nodes, records, allowed = None):
             if source:
                 path = source.get("path")
                 entry = {k: v for k, v in public.items() if k != "version"} | ({} if path else source)
-            elif index == None:
-                return struct(pending = {}, registry = True)
-            elif label in index:
-                entry = index[label]
             else:
-                return "{} requires {}. Provide a source or a registry record.".format(owner, label)
+                entry = index().get(label)
+                if entry == None:
+                    return "{} requires {}. Provide a source or a registry record.".format(owner, label)
             if type(entry) == "dict" and "artifacts" in entry:
                 return label + " is an artifact release, not a module"
             error = check_entry(entry, path != None, source_deps = source != None)
@@ -132,8 +123,6 @@ def _expand(m, index, pending, nodes, records, allowed = None):
                 path = path,
             )
             pending.extend(_requests(label, deps))
-        if missing:
-            return struct(pending = missing, registry = False)
         allowed = None
     return "Module discovery did not converge"
 
@@ -232,29 +221,38 @@ def _bind(m, nodes, outputs):
     return root
 
 def resolve(m, index = {}, records = None):
-    """Return the graph, a request for more inputs, or a diagnostic string.
-
-    An empty index describes a source-only workspace. None defers loading a
-    configured index until a version or toolchain actually needs it.
-    """
+    """Load the registry only when a selected edge or toolchain needs it."""
     error = check_root(m)
     if error:
         return error
-    if index != None and type(index) != "dict":
-        return "Expected a registry indexed by name@version"
+
+    def lookup(name, source):
+        if type(records) == "function":
+            return records(name, source)
+        return (records or {}).get(name)
+
+    indexes = []
+    def catalog():
+        if not indexes:
+            item = index() if type(index) == "function" else index
+            if type(item) != "dict":
+                fail("Expected registry index")
+            indexes.append(item)
+        return indexes[0]
+
     nodes = {}
     for owner, deps, kind in [
         (m.name + " (toolchain)", {t.name: t.version for t in m.toolchains}, "toolchain"),
         (m.name + " (dev)", m.dev_deps, "dev"),
         (m.name, m.deps, None),
     ]:
-        error = _expand(m, index, _requests(owner, deps), nodes, records, kind)
+        error = _expand(m, catalog, _requests(owner, deps), nodes, lookup, kind)
         if error:
             return error
     error = _cycle(nodes)
     if error:
         return error
-    outputs = _extend(m, index, nodes, records)
+    outputs = _extend(m, catalog, nodes, lookup)
     if type(outputs) != "dict":
         return outputs
     aliases = _bind(m, nodes, outputs)
@@ -266,12 +264,9 @@ def resolve(m, index = {}, records = None):
     for name in list(m.overrides) + list(m.local_paths):
         if name not in nodes:
             return "Unused root override: " + str(name)
-    if index == None and any([t.implementation != None and t.releases == None for t in m.toolchains]):
-        return struct(pending = {}, registry = True)
-    selected = registrations(m.toolchains, nodes, index or {})
+    if any([t.implementation != None and t.releases == None for t in m.toolchains]):
+        catalog()
+    selected = registrations(m.toolchains, nodes, indexes[0] if indexes else {})
     if type(selected) == "string":
         return selected
-    uses_registry = any([type(n.selected) == "string" for n in nodes.values()]) or any([
-        t.implementation != None and t.releases == None for t in m.toolchains
-    ])
-    return struct(uses_registry = uses_registry, nodes = {name: nodes[name] for name in sorted(nodes)}, root = aliases, toolchains = selected)
+    return struct(index = indexes[0] if indexes else {}, uses_registry = bool(indexes), nodes = {name: nodes[name] for name in sorted(nodes)}, root = aliases, toolchains = selected)
