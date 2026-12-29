@@ -41,6 +41,23 @@ To share a library, give its module a unique name and declare the
 Check the public target from another workspace. A successful lock
 check alone cannot identify missing imports in a library's `PACKAGE`.
 
+## Edit direct dependencies
+
+Install the optional Rust client from a Buckmod checkout. Use it in an
+existing workspace to manage literal `deps` and `dev_deps` in `MODULE.bzl`.
+
+```sh
+cargo install --locked --path cli
+cd ../demo
+buckmod outdated
+buckmod update --dry-run
+```
+
+The [dependency editor](docs/cli.md) supports `add`, `remove` and `update`.
+Review a diff and confirm by default, or use `--yes` to apply directly.
+The editor runs the project's `buck2 mod resolve` and `buck2 mod check`
+after each accepted edit. Commit the declaration and lock together.
+
 ## Run the example
 
 Use a [Buck2 build](https://github.com/buckmod/clangup/tree/main/tools/buck2)

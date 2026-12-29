@@ -1,0 +1,138 @@
+# Edit direct dependencies
+
+Run `cargo install --locked --path cli` from a Buckmod checkout with a
+current stable Rust toolchain, a C compiler and CMake. Run the resulting
+`buckmod` command from the directory containing `MODULE.bzl`, or use
+`-C DIR` to select a project. The CLI edits the root declaration. The
+project's pinned Buckmod resolver selects the graph and generates
+`.buckconfig.d/modules.lock`.
+
+## Review or apply an edit
+
+By default, `add`, `remove` and `update` show a unified diff of
+`MODULE.bzl` and ask for confirmation. Answer `y` or `yes` to proceed.
+Press Enter to cancel. Scripts must choose an explicit mode.
+
+| Mode | Result |
+| --- | --- |
+| Default in a terminal | Review the declaration diff, then accept or cancel |
+| `--dry-run` | Write the diff to stdout and stop before resolution |
+| `-y` or `--yes` | Apply directly and verify the lock |
+
+A preview can refresh the registry cache. It leaves project files alone.
+Graph conflicts appear during resolution. To inspect the resulting graph
+and review both files after applying an edit, run these commands.
+
+```sh
+./buck2 mod graph
+git diff -- MODULE.bzl .buckconfig.d/modules.lock
+```
+
+On acceptance, the CLI checks for concurrent changes, replaces the manifest,
+runs `buck2 mod resolve` and then runs `buck2 mod check`. It uses the
+project's `./buck2` launcher when present, then `BUCK2` or `buck2` on
+`PATH`. Use a trusted checkout. These commands run project code.
+
+Keep builds and other editors idle during this step. The CLI serializes its
+own writes and restores its edits on a resolver or verification error.
+It preserves concurrent edits it detects. Each file is replaced atomically.
+If the process is killed between writes, inspect the manifest and run
+`./buck2 mod check` before building. Commit the declaration and lock together.
+
+## Registry packages
+
+The following examples use an illustrative `acme` registry namespace.
+The local dependency name defaults to the package's last segment. Use
+`--as` to choose an alias and `--dev` for a root-only dependency.
+
+```sh
+buckmod add acme/log@1.2.0 --as logging
+buckmod add acme/harness --dev --dry-run
+buckmod add acme/harness --dev --yes
+buckmod outdated
+buckmod outdated --json
+buckmod update logging harness --dry-run
+buckmod update logging@1.3.0 harness@2.0.0
+buckmod remove harness
+```
+
+A name in `remove` or `update` can be a local key or a unique package
+identity. Removing a direct edge leaves other requests for the same package
+intact. To change several packages that require a common version of a
+transitive dependency, pass all their names to one `update`. Buckmod
+resolves the proposed declarations together.
+
+* `add owner/package` chooses the highest stable numeric release and writes
+  an exact version. `update` with no names proposes newer stable releases
+  for all literal registry pins in both groups. Selection can cross major
+  versions. Review the diff for API changes.
+* Automatic selection compares one to three numeric components and treats
+  missing components as zero. Choose a version explicitly with `@VERSION`
+  for a downgrade, a prerelease, a build suffix or a custom version.
+* `outdated` reports direct declarations. The JSON rows include the group,
+  alias, package, current value, latest stable version, available versions
+  and status. A newer candidate can still conflict with the rest of the
+  graph. A manual expression needs an edit at its definition.
+
+The default endpoint is `https://registry.buckmod.dev`. Set
+`BUCKMOD_REGISTRY` or pass `--registry URL` for a private catalog. Use
+HTTPS or loopback HTTP. In a producer workspace using
+[`[buckmod] owner = acme`](registry.md#publish-from-github), pass
+`--owner acme` to look up short pins such as `"log": "1.2.0"`.
+The option affects client lookup only. Fully qualified pins always specify
+their own owner.
+
+Online lookups refresh `latest.json` once per command and reuse the verified
+archive for its digest. The cache is scoped to the endpoint under
+`$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or
+`~/.cache/buckmod`. Use `--offline` to require a cached index.
+Buck2 may still fetch external cells. The CLI passes release records to
+the resolver for the current edit. The lock retains the selected records.
+Regular builds and lock replay use the project files.
+
+## Git, archives and local directories
+
+Source dependencies use the local key as their module name. Pin Git to a
+full lowercase commit ID and archives to a lowercase SHA-256 digest.
+Use a normalized directory below the workspace root for a local checkout.
+
+```sh
+buckmod add log --git https://github.com/acme/log.git --rev "$COMMIT"
+buckmod update log --rev "$NEW_COMMIT"
+buckmod add fmt --archive "$URL" --sha256 "$SHA256" --strip-prefix fmt-1
+buckmod update fmt --sha256 "$NEW_SHA256"
+buckmod add harness --path vendor/harness --dev
+```
+
+Git and archive updates change only the specified pin. Edit a URL or a
+local directory directly in the manifest. Source edits and removals skip
+registry discovery. Each source must supply its own Buckmod lock.
+
+## Editable Starlark
+
+The editor uses `starlark_syntax` to locate the top-level
+`manifest = module(...)` call and its literal `deps` and `dev_deps`
+dictionaries. It edits source spans and parses the result again. Adding a
+source can also import `git`, `archive` or `local` in the existing Buckmod
+`load`. Removing an entry leaves helper imports and comments in place.
+
+Keep keys literal and unique across both groups. Computed values such as
+`versions["log"]` are reported as manual and skipped by bulk updates.
+Computed dictionaries and unpacked arguments require a manual edit.
+For shared version files, toolchains, overrides and resolver pins, follow
+[workspace updates](workspaces.md#update-a-project).
+
+## Test the client
+
+From the repository root, run the Rust tests and the integration suite.
+The latter uses the repository's Buck2 launcher, temporary workspaces,
+a local Git repository and a loopback registry.
+
+```sh
+cargo test --locked --manifest-path cli/Cargo.toml
+cargo build --locked --manifest-path cli/Cargo.toml
+python3 cli/tests/test_cli.py -v
+```
+
+Set `BUCKMOD_CLI` to the absolute path of the binary if using a custom
+Cargo target directory.

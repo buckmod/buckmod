@@ -20,8 +20,19 @@ in Git and keep it readable by Buck2. See [workspace commands](../../../README.m
 ## Build or update a checkout
 
 Build a locked checkout directly. Buck2 reads cell definitions before BXL
-starts. To change dependencies, update the root declaration and regenerate
-the whole lock. Keep the temporary file outside `.buckconfig.d`. A config
+starts. For literal `deps` and `dev_deps`, use the optional
+[dependency editor](../../../docs/cli.md) installed with
+`cargo install --locked --path cli` from a Buckmod checkout.
+Inspect `buckmod outdated --json`. Preview `buckmod add OWNER/NAME@VERSION`,
+`buckmod remove ALIAS` or `buckmod update ALIAS` with `--dry-run`.
+Use `--dev` on add for a root-only dependency. Use `--registry URL` for
+a private catalog and `--owner OWNER` for owner-relative pins.
+Confirm interactively or use `--yes` for an authorized scripted edit.
+The client resolves and verifies accepted edits. Check the resulting
+manifest and lock diff together.
+
+Edit computed pins, overrides and toolchain registrations at their
+definitions, then regenerate the whole lock. Keep the temporary file outside `.buckconfig.d`. A config
 overlay merges keys and can preserve removed cells.
 
 ```sh

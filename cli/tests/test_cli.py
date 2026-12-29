@@ -1,0 +1,274 @@
+"""Run the Rust client against the repository resolver and a loopback registry."""
+
+import fcntl
+import json
+import os
+import pty
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+CLI = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(CLI.parent), str(CLI.parent / "tests")]
+
+from test_http import BUCK, Workspace
+from test_sources import LOCK, local, module, record
+
+from registry.protocol import digest, encode, pointer, snapshot_key
+from registry.publish import pack
+
+
+class CliTest(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.manifest = self.root / "MODULE.bzl"
+        self.lock = self.root / LOCK
+        self.manifest.write_text(module("app"))
+        (self.root / "BUCK").touch()
+        (self.root / ".buckconfig").write_text(self.config(self.resolver(), {}))
+        self.env = {
+            **os.environ,
+            "BUCKMOD_CACHE": str(self.site.parent / "cache"),
+            "BUCKMOD_REGISTRY": f"http://127.0.0.1:{self.http.server_port}",
+            "BUCK2": str(BUCK),
+            "NO_PROXY": "127.0.0.1",
+            "no_proxy": "127.0.0.1",
+        }
+        self.client = os.environ.get("BUCKMOD_CLI", CLI / "target/debug/buckmod")
+
+    def cli(self, *args, error=None):
+        p = subprocess.run(
+            [self.client, *args],
+            check=False,
+            cwd=self.root,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        if error:
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(error, p.stderr)
+        else:
+            self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def index(self, entries):
+        records = {
+            key: {
+                "url": "https://example.org/lib.tar",
+                "sha256": digest(key.encode()),
+                **data,
+            }
+            for key, data in entries.items()
+        }
+        archive = pack({"index.json": (encode(records), False)})
+        path = self.site / snapshot_key(digest(archive))
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(archive)
+        (self.site / "latest.json").write_bytes(encode(pointer(digest(archive))))
+        return path
+
+    def test_registry_and_cache(self):
+        self.index(
+            {"acme/lib@1": {}, "acme/lib@2": {}, "acme/tool@1": {"dev_only": True}}
+        )
+        self.cli("add", "acme/lib@1", "--as", "wire", "-y")
+        self.cli("add", "acme/tool", "--dev", "-y")
+        text = self.lock.read_text()
+        self.assertNotIn("acme/tool", text.splitlines()[1])
+        self.assertIn("acme/tool@1", text.splitlines()[2])
+        self.assertEqual(
+            sum(path.startswith("/snapshots/") for path in self.requests), 1
+        )
+        count = len(self.requests)
+        rows = json.loads(self.cli("outdated", "--offline", "--json"))
+        self.assertEqual(
+            [r["alias"] for r in rows if r["status"] == "outdated"], ["wire"]
+        )
+        self.cli("update", "--offline", "--yes")
+        self.assertEqual(len(self.requests), count)
+        self.assertIn("acme/lib@2", self.manifest.read_text())
+        self.cli("update", "wire@1", "-y")
+        self.cli("remove", "acme/lib", "tool", "-y")
+        self.assertNotIn("acme/lib", self.lock.read_text())
+        self.run_mod("check")
+
+    def test_short_pins_and_explicit_versions(self):
+        with (self.root / ".buckconfig").open("a") as config:
+            config.write("\n[buckmod]\nowner = org\n")
+        self.index({f"org/lib@{v}": {} for v in ("1", "2", "3.0.0-rc.1")})
+        self.cli("--owner", "org", "add", "lib@1", "-y")
+        self.assertIn('"lib": "1"', self.manifest.read_text())
+        self.cli("--owner", "org", "update", "org/lib", "-y")
+        self.assertIn('"lib": "2"', self.manifest.read_text())
+        self.cli("--owner", "org", "update", "lib@3.0.0-rc.1", "-y")
+        self.assertIn('"lib": "3.0.0-rc.1"', self.manifest.read_text())
+        self.assertEqual(self.cli("--owner", "org", "update", "--dry-run"), "")
+
+    def test_diamond(self):
+        idx = {
+            f"org/{k}@{v}": ({"deps": {"base": v}} if k != "base" else {})
+            for k in ("left", "right", "base")
+            for v in ("1", "2")
+        }
+        self.index(idx)
+        for key in ("left", "right"):
+            self.cli("add", f"org/{key}@1", "-y")
+        before = (self.manifest.read_bytes(), self.lock.read_bytes())
+        self.cli("update", "left", "-y", error="Version conflict")
+        self.assertEqual(before, (self.manifest.read_bytes(), self.lock.read_bytes()))
+        self.cli("update", "left", "right", "-y")
+        self.assertIn("org/base@2", self.run_mod("graph"))
+        self.cli("add", "org/base", "-y")
+        self.cli("remove", "base", "-y")
+        self.assertIn("org/base@2", self.run_mod("graph"))
+        self.assertNotIn("base", self.manifest.read_text())
+
+    def test_sources(self):
+        lib = self.root / "vendor/lib"
+        lib.mkdir(parents=True)
+        local(lib, "lib")
+        self.cli("add", "lib", "--path", "vendor/lib", "-y")
+        self.cli("remove", "lib", "-y")
+        archive = self.archive("lib", {LOCK: record("lib")})
+        self.cli(
+            "add",
+            "lib",
+            "--archive",
+            archive["url"],
+            "--strip-prefix",
+            archive["strip_prefix"],
+            "--sha256",
+            archive["sha256"],
+            "-y",
+        )
+        updated = self.archive("lib", {LOCK: record("lib", version="2")})
+        self.cli("update", "lib", "--sha256", updated["sha256"], "-y")
+        self.assertIn(updated["sha256"], self.lock.read_text())
+        self.cli("remove", "lib", "-y")
+
+        def git(*args):
+            return subprocess.check_output(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Cli",
+                    "-c",
+                    "user.email=cli@example.org",
+                    *args,
+                ],
+                cwd=lib,
+                text=True,
+            ).strip()
+
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-qm", "Initial")
+        self.cli(
+            "add", "lib", "--git", lib.as_uri(), "--rev", git("rev-parse", "HEAD"), "-y"
+        )
+        git("commit", "--allow-empty", "-qm", "Next")
+        new = git("rev-parse", "HEAD")
+        self.cli("update", "lib", "--rev", new, "-y")
+        self.assertIn(new, self.lock.read_text())
+        self.assertIn("pinned", self.cli("outdated"))
+        self.assertNotIn("/latest.json", self.requests)
+
+    def test_preview_and_confirmation(self):
+        lib = self.root / "lib"
+        lib.mkdir()
+        local(lib, "lib")
+        args = ["add", "lib", "--path", "lib"]
+        before = self.manifest.read_bytes()
+        self.assertIn("+++ b/MODULE.bzl", self.cli(*args, "--dry-run"))
+        self.cli("--dry-run", *args, "--yes", error="--yes")
+        self.cli(*args, error="--dry-run")
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(before, self.manifest.read_bytes())
+        for answer in (b"n\n", b"y\n"):
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen(
+                    [self.client, *args],
+                    env=self.env,
+                    cwd=self.root,
+                    stdin=slave,
+                    stdout=slave,
+                    stderr=subprocess.PIPE,
+                ) as proc:
+                    os.write(master, answer)
+                    _, err = proc.communicate(timeout=60)
+                    self.assertEqual(proc.returncode, 0, err)
+                    self.assertIn(b"[y/N]", err)
+                    self.assertIn(b"+++ b/MODULE.bzl", os.read(master, 4096))
+            finally:
+                os.close(slave)
+                os.close(master)
+            self.assertEqual(self.lock.exists(), answer == b"y\n")
+        self.run_mod("check")
+
+    def test_computed_pins_and_policy(self):
+        original = (
+            'load("@buckmod//:defs.bzl", "module", "toolchain")\n'
+            'manifest = module("app",\n'
+            '    deps = {"log": versions["log"], "fmt": "org/fmt@1"},\n'
+            '    overrides = {"fmt": "1"},\n'
+            '    toolchains = [toolchain("cxx", "org/cxx@1")],\n'
+            ")\n"
+        )
+        self.manifest.write_text(original)
+        self.index({"org/fmt@2": {}, "org/cxx@2": {"toolchain": "cxx"}})
+        rows = json.loads(self.cli("outdated", "--json"))
+        self.assertEqual(
+            {r["alias"]: r["status"] for r in rows},
+            {"log": "manual", "fmt": "outdated"},
+        )
+        patch = self.cli("update", "--dry-run")
+        added = [s for s in patch.splitlines() if s.startswith("+ ")]
+        self.assertEqual(
+            added, ['+    deps = {"log": versions["log"], "fmt": "org/fmt@2"},']
+        )
+        self.cli("remove", "log", "-y", error="computed")
+        self.cli("update", "cxx", "-y", error="unknown direct dependency")
+        self.assertEqual(self.manifest.read_text(), original)
+        self.assertFalse(self.lock.exists())
+
+    def test_concurrent_editor(self):
+        config = self.root / ".buckconfig.d"
+        config.mkdir(exist_ok=True)
+        fd = os.open(config, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.cli(
+                "add", "lib", "--path", "lib", "-y", error="another workspace edit"
+            )
+            self.assertFalse(self.lock.exists())
+            self.assertEqual(self.manifest.read_text(), module("app"))
+        finally:
+            os.close(fd)
+
+    def test_restore_after_failed_check(self):
+        self.run_mod("resolve")
+        previous = self.lock.read_bytes()
+        text = self.manifest.read_bytes()
+        stub = self.root / "buck2"
+        stub.write_text(
+            '#!/bin/sh\ncase "$2" in\nresolve) echo changed > .buckconfig.d/modules.lock;;\ncheck) exit 1;;\nesac\n'
+        )
+        stub.chmod(0o755)
+        self.cli("add", "lib", "--path", "lib", "--yes", error="mod check failed")
+        self.assertEqual(previous, self.lock.read_bytes())
+        self.assertEqual(text, self.manifest.read_bytes())
+
+    def test_bad_archive(self):
+        path = self.index({"org/test@1": {}})
+        path.write_bytes(b"corrupt")
+        self.cli("add", "org/test", "-y", error="digest mismatch")
+        self.assertFalse(self.lock.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

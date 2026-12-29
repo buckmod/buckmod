@@ -72,7 +72,15 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 ## Select a registry
 
-Use the [bootstrap client](../tools/bootstrap.py) from a Buckmod checkout
+For a literal dependency, the [Rust client](cli.md) can select a release
+and import its records in one operation.
+
+```sh
+buckmod -C ../demo --registry "$REGISTRY_URL" add acme/fmt@1
+```
+
+For declarations that use a shared version file or register a toolchain,
+use the [bootstrap client](../tools/bootstrap.py) from a Buckmod checkout
 with Python 3.11 or newer. The following examples assume the generated
 project is in `../demo`. For standalone libraries that omit the project
 launcher, set `BUCK2` to an absolute path to the patched client or install
@@ -109,7 +117,13 @@ and the lock.
 
 ## Update a project
 
-After editing `MODULE.bzl`, run `./buck2 mod resolve` and `./buck2 mod check`.
+Run `buckmod outdated` to inspect direct pins. Use `buckmod update` to
+review all proposed registry upgrades, or name the dependencies to change
+together. The [dependency editor](cli.md) also accepts a new Git commit
+with `buckmod update NAME --rev COMMIT`. It runs resolution and verification
+when you accept a change.
+
+After editing `MODULE.bzl` by hand, run `./buck2 mod resolve` and `./buck2 mod check`.
 When an exact release is missing, import it from the trusted endpoint.
 Supply the URL for each import. Updating the resolver is a separate operation.
 
