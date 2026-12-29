@@ -126,10 +126,13 @@ Set `BUCKMOD_REGISTRY` or pass `--registry URL` on each private import.
 `--offline` reuses cached metadata. Buck2 can still fetch source archives. For a
 project-relative JSON release map, run `./buck2 mod resolve --records FILE`
 in the project. Review the manifest and lock together. Subsequent checks
-reuse locked metadata. Inspect `# buckmod.package` for the public graph
-consumers inherit. The root's `# buckmod.records` also carries records
-for its own development tools. Verify the origin of records
-before trusting a lock.
+reuse locked metadata. The [resolver data model](https://github.com/buckmod/buckmod/blob/main/docs/data-model.md)
+distinguishes a release record from a direct source pin. Inspect
+`# buckmod.package` for the declared public requirements. Its `registry`
+field holds exact releases from any origin. The root replays additional
+releases from `# buckmod.records`, including overrides and development tools.
+`mod graph` and `mod explain` read `# buckmod.graph` offline. Verify the
+origin of records before trusting a lock.
 
 The root uses `rules_cpp_toolchain` as `cxx_rules` and can add
 `cpp_devtools` in `dev_deps`. Prelude supplies the named module rules. Check

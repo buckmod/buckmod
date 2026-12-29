@@ -136,6 +136,42 @@ class CliTest(Workspace):
         self.assertEqual(batches, [{"org/api@1", "org/leaf@1", "org/unused@1"}])
         self.assertNotIn("org/unused", self.lock.read_text())
 
+    def test_release_origin_does_not_change_lock(self):
+        self.manifest.write_text(
+            module(
+                "app",
+                deps={"api": "org/api@1"},
+                dev_deps={"tool": "org/tool@1"},
+                overrides={"org/leaf": "2"},
+            )
+        )
+        releases = {
+            key: {"url": "https://example.org/lib.tar", "sha256": digest(key.encode())}
+            for key in ["org/api@1", "org/leaf@1", "org/leaf@2", "org/tool@1"]
+        }
+        releases["org/api@1"]["deps"] = {"leaf": "org/leaf@1"}
+        index = releases | {"org/unused@1": releases["org/tool@1"]}
+        self.snapshot({"index.json": (encode(index), False)})
+        self.cli("sync")
+        expected = self.lock.read_bytes()
+        graph = self.run_mod("graph")
+        self.assertIn("org/leaf@2", graph)
+        self.assertNotIn("org/unused", expected.decode())
+        self.kill()
+        self.lock.unlink()
+        self.requests.clear()
+
+        records = self.root / "records.json"
+        records.write_text(json.dumps(dict(reversed(releases.items()))))
+        self.run_mod("resolve", "--records", records.name)
+        self.assertEqual(self.lock.read_bytes(), expected)
+        records.unlink()
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.assertEqual(self.lock.read_bytes(), expected)
+        self.assertEqual(self.run_mod("graph"), graph)
+        self.assertEqual(self.requests, [])
+
     def test_sync_keeps_concurrent_lock(self):
         self.index({})
         launcher = self.root / "buck2"

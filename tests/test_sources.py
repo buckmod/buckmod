@@ -65,6 +65,28 @@ class Sources(Workspace):
         self.run_mod("check")
         self.assertIn("api = fmt=_bmr_org__fmt", self.lock.read_text())
 
+    def test_producer_exports_declared_releases(self):
+        releases = {
+            "org/leaf@1": {"url": "https://example.org/leaf.tar", "sha256": "a" * 64},
+            "org/leaf@2": {"url": "https://example.org/leaf.tar", "sha256": "b" * 64},
+        }
+        self.project(releases)
+        self.manifest.write_text(
+            module("api", deps={"leaf": "org/leaf@1"}, overrides={"org/leaf": "2"})
+        )
+        producer = self.resolve()
+        self.assertIn("org/leaf@2", self.run_mod("graph"))
+        api = self.archive("api", {LOCK: producer})
+        self.lock.unlink()
+        self.manifest.write_text(module("app", deps={"api": api}))
+
+        self.run_mod("resolve")
+        inherited = self.lock.read_bytes()
+        self.assertIn("org/leaf@1", self.run_mod("graph"))
+        self.assertNotIn(b"org/leaf@2", inherited)
+        self.lock.unlink()
+        self.assertEqual(self.resolve().encode(), inherited)
+
     def test_local_cell_replacement(self):
         self.project()
         for path in ["one", "two"]:

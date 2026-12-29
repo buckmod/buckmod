@@ -1,4 +1,4 @@
-"""Resolve one version per cell. Return a diagnostic string on invalid input."""
+"""Select one version or source per package identity and bind cell aliases."""
 
 load(":identity.bzl", "edges", "selection")
 load(":validate.bzl", "bind_imports", "check_deps", "check_entry", "check_root")
@@ -45,7 +45,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, release, pending, nodes, records):
+def _expand(m, release, pending, nodes, lookup_source):
     for _ in range(4096):
         if not pending:
             return None
@@ -63,7 +63,7 @@ def _expand(m, release, pending, nodes, records):
                 error = _source_error(m, owner, name, source)
                 if error:
                     return error
-                record = records(name, source)
+                record = lookup_source(name, source)
                 if record == None:
                     return "Missing source record for " + name + ". Declare a root pin or regenerate the producer lock."
                 error = _manifest_error(name, source, record)
@@ -157,27 +157,27 @@ def _bind(m, nodes):
         node.aliases.update(bindings)
     return bind_imports("root", m.deps | m.dev_deps, m.bootstrap)
 
-def resolve(m, releases = {}, records = None):
-    """Track the exact module records consulted by this project."""
+def resolve(m, releases = {}, source_records = None):
+    """Track only the releases reached after applying the root selections."""
     error = check_root(m)
     if error:
         return error
 
-    def lookup(name, source):
-        if type(records) == "function":
-            return records(name, source)
-        return (records or {}).get(name)
+    def lookup_source(name, source):
+        if type(source_records) == "function":
+            return source_records(name, source)
+        return (source_records or {}).get(name)
 
-    used = {}
+    selected_releases = {}
     def release(key):
         entry = releases(key) if type(releases) == "function" else releases.get(key)
         if entry != None:
-            used[key] = entry
+            selected_releases[key] = entry
         return entry
 
     nodes = {}
     pending = _requests(m.name, m.deps) + _requests(m.name + " (dev)", m.dev_deps)
-    error = _expand(m, release, pending, nodes, lookup)
+    error = _expand(m, release, pending, nodes, lookup_source)
     if error:
         return error
     error = _cycle(nodes)
@@ -190,7 +190,7 @@ def resolve(m, releases = {}, records = None):
         if name not in nodes:
             return "Unused root override: " + str(name)
     return struct(
-        used = {k: used[k] for k in sorted(used)},
+        releases = {k: selected_releases[k] for k in sorted(selected_releases)},
         nodes = {name: nodes[name] for name in sorted(nodes)},
         root = aliases,
     )

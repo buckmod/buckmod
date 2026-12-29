@@ -1,4 +1,4 @@
-"""Validate registry and root data before rendering any Buck configuration."""
+"""Validate module records and root declarations before rendering any Buck configuration."""
 
 load(":identity.bzl", "qualified", "selection")
 
@@ -126,12 +126,12 @@ def archive_error(entry):
 
 def check_entry(entry, local, source_deps = False):
     if type(entry) != "dict":
-        return "Expected a registry object"
+        return "Expected a module record"
     for field in entry:
         if field in ["toolchains", "overrides", "local_paths", "bootstrap"]:
-            return "Root-only field in registry record: " + field
+            return "Root-only field in module record: " + field
         if field not in ["git", "commit", "url", "sha256", "strip_prefix", "deps", "platform"]:
-            return "Unknown registry field: " + field
+            return "Unknown module field: " + field
     return check_deps(entry.get("deps", {}), sources = source_deps) or _remote(entry, local)
 
 def _remote(entry, local):

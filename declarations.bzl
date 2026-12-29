@@ -22,5 +22,5 @@ def local(path, *, package = None):
     return _source({"path": path}, package)
 
 def checkout(path):
-    """Override a catalog package's files while keeping its published dependency edges."""
+    """Use local files while keeping the selected release's dependency edges."""
     return {"checkout": path}

@@ -1,7 +1,7 @@
 """The lock is a native .buckconfig.d fragment read by the next Buck2 command."""
 
 load(":identity.bzl", "cell")
-load(":inspect.bzl", "snapshot")
+load(":inspect.bzl", "locked_graph")
 
 _MOUNT = ".buckmod/"
 
@@ -24,7 +24,7 @@ def sections(manifest, graph, self_alias = False, header = None):
     nodes = graph.nodes
     names = sorted(nodes)
     sources = {n: nodes[n].public for n in names if nodes[n].public != None}
-    inputs = [manifest.digest, sources, header if header != None else graph.used]
+    inputs = [manifest.digest, sources, header if header != None else graph.releases]
     result = {
         "buck2": {"strict_cell_mappings": "true"},
         "buckmod": {
@@ -50,7 +50,7 @@ def sections(manifest, graph, self_alias = False, header = None):
     for name in remote:
         external(result, cell(name), nodes[name].entry)
     if header != None:
-        result["_metadata"] = header + "\n" + snapshot(manifest, graph, result["cell_mappings"])
+        result["_metadata"] = header + "\n" + locked_graph(manifest, graph, result["cell_mappings"])
     return result
 
 def render(config):

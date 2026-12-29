@@ -17,12 +17,12 @@ def _command(command):
 
         sources = ctx.module_sources
         manifest = module(**sources.manifest())
-        extra = {}
+        imported = {}
         if command == "resolve" and ctx.cli_args.records:
             path = ctx.cli_args.records
             if any([part in ["", ".", ".."] for part in path.split("/")]):
                 fail("Expected project-relative path")
-            extra = json.decode(ctx.fs.read_text("root//" + path))
+            imported = json.decode(ctx.fs.read_text("root//" + path))
         problem = check_root(manifest)
         if problem:
             fail(problem)
@@ -34,7 +34,7 @@ def _command(command):
                 if location in [p for c, p in cells.items() if c not in _ACTIVE["cells"]]:
                     fail("Reserved source path " + pin["path"])
             consume(records, name, pin, sources.read_lock(pin))
-        run(ctx, command, manifest, sources.self_alias(manifest.name), _ACTIVE, cells, records, extra)
+        run(ctx, command, manifest, sources.self_alias(manifest.name), _ACTIVE, cells, records, imported)
 
     args = {}
     if command == "resolve":

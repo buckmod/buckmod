@@ -13,7 +13,7 @@ def _source(node):
         return node.entry["url"] + " sha256 " + node.entry["sha256"]
     return node.entry["git"] + " at " + node.entry["commit"]
 
-def snapshot(m, graph, mappings):
+def locked_graph(m, graph, mappings):
     nodes = {}
     for name, node in graph.nodes.items():
         nodes[name] = {

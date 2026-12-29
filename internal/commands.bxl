@@ -1,4 +1,4 @@
-"""Render the same graph for registry, source and mixed workspaces."""
+"""Resolve pinned sources and exact releases, then render or verify the lock."""
 
 load("//internal:closure.bzl", "lookup", "metadata", "replay")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
@@ -13,11 +13,11 @@ def _check(ctx, config, active, cells, existing):
         fail(error + ". " + _REPAIR)
     ctx.output.print("Module lock matches the selected graph")
 
-def run(ctx, command, manifest, self_alias, active, cells, records, extra):
+def run(ctx, command, manifest, self_alias, active, cells, records, imported):
     existing = ctx.fs.read_text(_LOCK) if ctx.fs.exists(_LOCK) else ""
     if command == "check" and not existing:
         fail("Missing .buckconfig.d/modules.lock. " + _REPAIR)
-    releases = replay(existing, records.releases, extra)
+    releases = replay(existing, records.releases, imported)
 
     def source(owner, pin):
         return lookup(records, owner, pin)
@@ -25,7 +25,7 @@ def run(ctx, command, manifest, self_alias, active, cells, records, extra):
     graph = _resolve(manifest, releases.release, source)
     if type(graph) == "string":
         fail(graph)
-    header = metadata(manifest, records, releases, graph.used)
+    header = metadata(manifest, records, releases, graph.releases)
     config = sections(manifest, graph, self_alias, header)
     if command == "check":
         _check(ctx, config, active, cells, existing)

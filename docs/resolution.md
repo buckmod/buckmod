@@ -1,10 +1,9 @@
 # Dependency resolution
 
-Buckmod assigns one version and one canonical cell to each package identity. A root
-project can combine registry records and source modules. A registry record
-supplies published dependency edges. A source override supplies a
-producer lock that describes those edges. The root selects the sources,
-build rules and toolchains for the entire graph.
+Buckmod assigns one canonical cell to each package identity. The root
+selects sources and toolchains for the workspace. The [resolver data
+model](data-model.md) explains how exact releases and source pins supply
+dependencies and which records a consumer inherits.
 
 ## Package identity and local names
 
@@ -30,7 +29,7 @@ are separated by two underscores. A published cell keeps its repository
 name as a self alias when that name is available. Explicitly choose a
 different alias for a same-named dependency. Use `mod explain` with a root
 alias or the full identity. A local alias never supplies the owner. A bare
-version selects a separate flat catalog key, so `"fmt": "1"` cannot satisfy
+version selects a separate flat module key, so `"fmt": "1"` cannot satisfy
 `acme/fmt@1`. Use the full selector even for sibling repositories.
 
 The same selectors work in `dev_deps`. The consuming root selects its own development tools.
@@ -60,11 +59,11 @@ module(
 * `deps` and `dev_deps` contribute direct root requirements. Only the root
   contributes development dependencies. A library's own tests must keep
   unavailable labels out of rules it declares in a consuming workspace.
-* A string in `overrides` selects one registry version for all callers. A [source override](#source-dependencies) replaces
+* A string in `overrides` selects one exact version for all callers. A [source override](#source-dependencies) replaces
   both the release and its metadata.
   The root takes responsibility for compatibility.
-* `checkout("libs/client")` in `overrides` keeps the selected registry
-  record's dependency edges and reads the files from the named directory.
+* `checkout("libs/client")` in `overrides` keeps the selected release's
+  dependency edges and reads the files from the named directory.
   Use `local("libs/client")` to read the checkout's own lock as well.
 * The dictionary key is the local alias. The example imports `codec` as
   `wire//...`. Only aliases in `deps` appear in the public dependency map.
@@ -76,7 +75,7 @@ A Git library's public lock record determines its direct dependencies and
 A C++ library uses them to load the consuming project's configuration. The consuming
 root owns the launcher, BXL aliases and selected compiler.
 
-A registry maps `owner/package@version` to a release record. Its optional
+An exact key such as `owner/package@version` selects a release record. Its optional
 `deps` map binds aliases to exact package selectors. Rule packages
 can request infrastructure through `"platform": ["prelude", "toolchains"]`.
 Declare the names used in explicit loads and default attributes. A macro
@@ -168,8 +167,8 @@ or `local` and records its fetch settings.
 A local path is relative to the workspace root. Both `local(...)` and
 `file:///` Git origins require a matching root pin or an override. This
 keeps a producer lock from selecting directories on the consumer's
-machine. Use `checkout(...)` in `overrides` to replace files while retaining a registry
-record's edges. For a source cell use `local(...)` to read its own edges.
+machine. Use `checkout(...)` in `overrides` to replace files while retaining a
+release's edges. For a source cell use `local(...)` to read its own edges.
 
 ## Selection
 
@@ -193,7 +192,7 @@ once for different target platforms or build variants.
 A fresh checkout reuses the lock, the root declaration and direct source
 locks. Registry discovery happens only when someone imports records.
 For example, after declaring `"codec": "acme/codec@1"`, supply a JSON file
-whose keys are exact identities.
+whose keys identify exact releases.
 
 ```json
 {
@@ -295,19 +294,11 @@ materialize the tree. The resolver reads its lock and leaves the producer's
 manifest unevaluated. Local pins read the same file from the checkout.
 The next Buck2 invocation uses the new mappings.
 
-The lock header stores three projections.
-
-| Record | Readers and contents |
-| --- | --- |
-| `# buckmod.package` | Consumers read this `buckmod.package/v1` record. It carries public requirements, transitive source pins and reachable registry records. |
-| `# buckmod.records` | The root replays additional release records for its own selection, including development dependencies. |
-| `# buckmod.graph` | The root inspects its selected graph, aliases, sources, visibility and requests offline. |
-
-Each source branch supplies its transitive pins. Buckmod merges matching
-records by identity and pin. The root can override conflicting revisions.
-Contradictory descriptions of the same pin fail before replacement.
-Anyone with the source tree can read all three records. Keep credentials
-out of the lock.
+The [lock projections](data-model.md#what-the-lock-stores) separate public
+requirements, replay inputs and the graph used for offline inspection.
+Two branches may request different revisions of a source. The root can
+override that conflict. Contradictory descriptions of the same identity
+and pin fail before replacement.
 
 The root controls all generated mappings. Under strict mode a missing or
 empty row grants self access only. A dependency's own `[cell_aliases]`

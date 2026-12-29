@@ -184,9 +184,10 @@ for local paths, conflict handling and producer lock requirements.
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
 Run `buckmod sync`. The Rust client supplies the verified index once.
-The resolver selects exact records for replay.
-Registry discovery and cache state stay outside Buck2. For a local collection of
-release records, pass `./buck2 mod resolve --records records.json`.
+For a local collection of release records, pass
+`./buck2 mod resolve --records records.json`. Both paths supply the same
+[release map](docs/data-model.md#release-lookup). The lock keeps the records
+needed by the workspace and its consumers.
 
 Generate the lock once and after changing dependencies. Buck2 reads
 configuration before running BXL. Buckmod reads direct source locks as data in a single BXL

@@ -6,6 +6,8 @@ load(":validate.bzl", "check_deps", "check_source")
 _MARK = "# buckmod.package "
 _PRIVATE = "# buckmod.records "
 _SCHEMA = "buckmod.package/v1"
+# buckmod.package/v1 encodes public releases under this key regardless of origin.
+_RELEASES_FIELD = "registry"
 
 def _portable(pin):
     return "path" not in pin and not pin.get("git", "").startswith("file:")
@@ -17,7 +19,7 @@ def _key(name, pin):
 def _closure(public, pool, release, limit):
     """Follow original edges even when workspace overrides change the build graph."""
     sources = {}
-    catalog = {}
+    releases = {}
     queue = [public]
     for _ in range(len(pool) + limit + 1):
         if not queue:
@@ -31,7 +33,7 @@ def _closure(public, pool, release, limit):
             name, pin = selection(alias, value)
             if type(pin) == "string":
                 key = name + "@" + pin
-                if key in catalog:
+                if key in releases:
                     continue
                 row = release(key)
                 if row == None:
@@ -43,7 +45,7 @@ def _closure(public, pool, release, limit):
                 for child, spec in row.get("deps", {}).items():
                     if type(spec) != "string" or ("/" in name and "/" not in selection(child, spec)[0]):
                         fail(key + ": expected owner/package@version for " + child)
-                catalog[key] = row
+                releases[key] = row
                 queue.append(row)
             elif _portable(pin):
                 key = _key(name, pin)
@@ -54,7 +56,7 @@ def _closure(public, pool, release, limit):
                     queue.append(pool[key]["public"])
     if queue:
         fail("Incomplete public closure")
-    return [sources[k] for k in sorted(sources)], {k: catalog[k] for k in sorted(catalog)}
+    return [sources[k] for k in sorted(sources)], {k: releases[k] for k in sorted(releases)}
 
 def _merge(table, key, value, name):
     if key not in table:
@@ -79,16 +81,15 @@ def consume(inputs, name, pin, text):
         if key in own:
             fail("Duplicate source in " + name)
         own[key] = row
-    def release(key):
-        return doc["registry"].get(key)
 
-    rows, catalog = _closure(doc["public"], own, release, len(doc["registry"]))
-    if len(rows) != len(own) or catalog != doc["registry"]:
+    releases = doc[_RELEASES_FIELD]
+    rows, reachable = _closure(doc["public"], own, releases.get, len(releases))
+    if len(rows) != len(own) or reachable != releases:
         fail("Unreachable lock record in " + name)
     for row in rows:
         _merge(inputs.sources, _key(row["name"], row["pin"]), row, row["name"])
     _merge(inputs.sources, _key(name, pin), {"name": name, "pin": pin, "public": doc["public"]}, name)
-    for key, entry in doc["registry"].items():
+    for key, entry in releases.items():
         _merge(inputs.releases, key, entry, key)
 
 def inputs():
@@ -97,16 +98,16 @@ def inputs():
 def lookup(records, name, source):
     return records.sources.get(_key(name, source))
 
-def replay(text, inherited, extra):
-    """Merge exact records. A version keeps its identity across imports."""
+def replay(text, inherited, imported):
+    """Look up exact releases in the root lock, producer locks and optional imports."""
     result = {}
     lines = text.split("\n", 3)
     rows = []
     if len(lines) > 1 and lines[1].startswith(_MARK):
-        rows.append(json.decode(lines[1][len(_MARK):])["registry"])
+        rows.append(json.decode(lines[1][len(_MARK):])[_RELEASES_FIELD])
     if len(lines) > 2 and lines[2].startswith(_PRIVATE):
         rows.append(json.decode(lines[2][len(_PRIVATE):]))
-    if type(extra) != "dict":
+    if type(imported) != "dict":
         fail("Expected an object of exact release records")
     for entries in rows + [inherited]:
         if type(entries) != "dict":
@@ -117,25 +118,25 @@ def replay(text, inherited, extra):
     def release(key):
         # The import index may contain unrelated or withdrawn records. Only
         # compare identities consulted by a reachable edge.
-        if key in extra:
-            _merge(result, key, extra[key], key)
+        if key in imported:
+            _merge(result, key, imported[key], key)
         if key in result and type(result[key]) != "dict":
             fail("Invalid release record for " + key)
         return result.get(key)
 
-    return struct(release = release, limit = len(result) + len(extra))
+    return struct(release = release, limit = len(result) + len(imported))
 
-def metadata(m, records, releases, used):
+def metadata(m, records, releases, selected):
     rows, public = _closure(m.public, records.sources, releases.release, releases.limit)
     projection = _MARK + json.encode({
         "schema": _SCHEMA,
         "name": m.name,
         "public": {k: v for k, v in m.public.items() if v},
         "sources": rows,
-        "registry": public,
+        _RELEASES_FIELD: public,
     })
     # Keep root-only inputs out of the public dependency closure.
-    private = {k: v for k, v in used.items() if k not in public}
+    private = {k: v for k, v in selected.items() if k not in public}
     return projection + "\n" + _PRIVATE + json.encode(private)
 
 def direct_sources(m):

@@ -1,4 +1,4 @@
-"""Registry identities are graph keys. Only local aliases appear in BUCK files."""
+"""Use package identities as graph keys and local aliases in BUCK files."""
 
 _OWNER = regex(r"^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$")
 _REPO = regex(r"^[a-z0-9_][a-z0-9_.-]{0,99}$")
@@ -22,5 +22,5 @@ def edges(deps):
 
 def cell(name):
     # GitHub owner names cannot contain underscores. Reserve this cell prefix
-    # so a source dependency cannot shadow a registry package.
+    # so a source dependency cannot shadow a qualified package.
     return "_bmr_" + name.replace("/", "__") if "/" in name else name

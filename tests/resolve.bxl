@@ -65,7 +65,7 @@ def _inputs():
     _reject(root, {"a@1": _entry(commit = "main")}, "full lowercase")
     _reject(root, {"a@1": _entry(git = "file:///git\n[other]")}, "Unsafe")
     _reject(root, {"a@1": _entry(git = "https://example.org/$(config x.y)")}, "Unsafe")
-    _reject(root, {"a@1": _entry(dependences = {})}, "Unknown registry field")
+    _reject(root, {"a@1": _entry(dependences = {})}, "Unknown module field")
     _reject(module("app", deps = {"root": "1"}), {}, "reserved")
     _reject(module("app", deps = {"bad\nkey": "1"}), {}, "Invalid")
     _reject(module("app", deps = {"a": ">=2"}), {}, "exact version")
@@ -125,14 +125,14 @@ def _direct():
         "compiler": {"name": "compiler", "public": module("compiler", deps = {"lib": "1"}).public},
         "lib": {"name": "lib", "public": module("lib", version = "1", deps = {"dep": dep}).public},
     }
-    _assert_eq("Missing source record for dep" in resolve(app, records = records), True)
+    _assert_eq("Missing source record for dep" in resolve(app, source_records = records), True)
     records["dep"] = {"name": "dep", "public": module("dep").public}
-    graph = resolve(app, records = records)
+    graph = resolve(app, source_records = records)
     _assert_eq(graph.nodes.keys(), ["compiler", "dep", "lib"])
     _assert_eq(graph.nodes["compiler"].aliases["lib"], "lib")
     _assert_eq(graph.nodes["compiler"].version, "local")
     records["lib"]["public"] = module("lib", version = "2").public
-    _assert_eq("root source declares 2" in resolve(app, records = records), True)
+    _assert_eq("root source declares 2" in resolve(app, source_records = records), True)
     _reject(module("app", deps = {"lib": git("file:///repo", commit = "bad")}), {}, "full lowercase")
     _reject(module("app", dev_deps = {"lib": local("../lib")}), {}, "project-relative")
     _reject(module("app", deps = {"lib": {"path": "foo", "git": "bar"}}), {}, "one source")
@@ -154,11 +154,11 @@ def _imports():
     _assert_eq(graph.nodes["a"].deps, {"driver": "fast@1"})
     _assert_eq(index["a@1"]["deps"], {"driver": "fast@1"})
     _assert_eq(_lock(m, graph), _lock(m, resolve(m, index)))
-    _reject(m, index | {"a@1": _entry(rename = {"safe": "driver"})}, "Unknown registry field")
+    _reject(m, index | {"a@1": _entry(rename = {"safe": "driver"})}, "Unknown module field")
     _reject(m, index | {"a@1": _entry(platform = ["root"])}, "Invalid bootstrap")
     _reject(m, index | {"a@1": _entry(deps = {"a": "fast@1"})}, "Invalid dependency alias")
     _reject(m, index | {"a@1": _entry(deps = {"x,b": "fast@1"})}, "Invalid or reserved")
-    _reject(m, index | {"a@1": _entry(dev_deps = {})}, "Unknown registry field")
+    _reject(m, index | {"a@1": _entry(dev_deps = {})}, "Unknown module field")
     _reject(m, index | {"fast@1": _entry(deps = {"a": "1"})}, "Dependency cycle")
 
 def _archives():
@@ -194,8 +194,8 @@ def _workspace():
     _assert_eq(graph.nodes["org/lib"].aliases["driver"], "org/compiler")
     index["org/lib@1"] = _entry(deps = {"driver": "org/compiler@2"})
     _reject(shared, index, "Version conflict")
-    _reject(m, {"org/compiler@1": _entry(toolchain = "cxx")}, "Unknown registry field")
-    _reject(m, {"org/compiler@1": {"artifacts": {}}}, "Unknown registry field")
+    _reject(m, {"org/compiler@1": _entry(toolchain = "cxx")}, "Unknown module field")
+    _reject(m, {"org/compiler@1": {"artifacts": {}}}, "Unknown module field")
 
 def _namespaces():
     index = {
@@ -218,7 +218,7 @@ def _namespaces():
     selected = resolve(mixed, index, pins)
     _assert_eq(selected.root["fmt"], "alpha/fmt")
     _assert_eq(len(selected.nodes["alpha/fmt"].requests), 2)
-    _assert_eq(selected.used.keys(), ["alpha/log@1"])
+    _assert_eq(selected.releases.keys(), ["alpha/log@1"])
     pins["alpha/fmt"]["public"]["version"] = "2"
     _assert_eq("requires alpha/fmt@1" in resolve(mixed, index, pins), True)
     _assert_eq(config["cell_mappings"]["_bmr_gamma__tool"], "format=_bmr_alpha__fmt,tool=_bmr_gamma__tool")
@@ -228,7 +228,7 @@ def _namespaces():
     _reject(root, index | {"alpha/log@1": _entry(deps = {"fmt": "1"})}, "owner/package")
     for bad in ["a/b/c@1", "../foo@1", "Bad/foo@2", "org/f@1@2", "org/f@"]:
         if type(resolve(module("app", deps = {"a": bad}), index)) != "string":
-            fail("Accepted bad registry identity " + bad)
+            fail("Accepted bad package identity " + bad)
 
 def _test(ctx):
     for case in cases:
