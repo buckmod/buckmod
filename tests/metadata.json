@@ -1,0 +1,18 @@
+[
+  {"name": "public alias", "valid": true, "entry": {"deps": {"wire": "other/codec@1"}}},
+  {"name": "old command prefix", "valid": true, "entry": {"deps": {"_cmd_local": "other/codec@1"}}},
+  {"name": "cell prefix", "valid": false, "entry": {"deps": {"_bmr_local": "other/codec@1"}}},
+  {"name": "reserved", "valid": false, "entry": {"deps": {"prelude": "other/codec@1"}}},
+  {"name": "implicit owner", "valid": false, "entry": {"deps": {"wire": "1"}}},
+  {"name": "flat selector", "valid": false, "entry": {"deps": {"wire": "codec@1"}}},
+  {"name": "self dependency", "valid": false, "entry": {"deps": {"again": "org/thing@1"}}},
+  {"name": "reserved role", "valid": false, "entry": {"toolchain": "root"}},
+  {"name": "renames", "valid": false, "entry": {"rename": {"wire": "foo"}}},
+  {"name": "private edges", "valid": false, "entry": {"dev_deps": {"runner": "other/tool@1"}}},
+  {"name": "private role", "valid": false, "entry": {"dev_only": true, "toolchain": "cxx"}},
+  {"name": "platform", "valid": true, "entry": {"platform": ["prelude", "toolchains"]}},
+  {"name": "duplicate platform", "valid": false, "entry": {"platform": ["prelude", "prelude"]}},
+  {"name": "host import", "valid": false, "entry": {"platform": ["buckmod"]}},
+  {"name": "invalid identity", "valid": false, "entry": {"deps": {"wire": "bad--name/codec@1"}}},
+  {"name": "own alias", "valid": false, "entry": {"deps": {"thing": "other/codec@1"}}}
+]

@@ -2,9 +2,11 @@
 
 import json
 
-from test_registry import Workspace
+from test_registry import Workspace, sync
 
+from registry.metadata import validate
 from registry.protocol import (
+    ROOT,
     digest,
     discover,
     encode,
@@ -14,10 +16,18 @@ from registry.protocol import (
     unpack_index,
 )
 from registry.publish import pack, publish
-from tools.bootstrap import bootstrap
 
 
 class Protocol(Workspace):
+    def test_shared_metadata(self):
+        for case in json.loads((ROOT / "tests/metadata.json").read_bytes()):
+            with self.subTest(case["name"]):
+                if case["valid"]:
+                    validate("org/thing@1", case["entry"])
+                else:
+                    with self.assertRaises(ValueError):
+                        validate("org/thing@1", case["entry"])
+
     def test_record_transport(self):
         for files in (
             {"another.json": (b"{}", False)},
@@ -94,7 +104,7 @@ class Protocol(Workspace):
         manifest.write_text(
             manifest.read_text().replace("deps = {", 'deps = {"company": "1",', 1)
         )
-        bootstrap(self.project, base, snapshot=sha)
+        sync(self.project, base, snapshot=sha)
         self.buck("mod", "check")
         lock = (cfg / "modules.lock").read_text()
         self.assertIn(self.origin + "/company.tar.gz", lock)
@@ -140,7 +150,7 @@ class Protocol(Workspace):
                 "target:a//...->//buck/config:default target:b//...->//buck/config:default target:rules_cppm//...",
             )
         )
-        bootstrap(self.project, self.origin)
+        sync(self.project, self.origin)
         for alias, owner in [("a", "one"), ("b", "two")]:
             out = self.work / owner
             self.buck("build", alias + "//:id", "--out", str(out))

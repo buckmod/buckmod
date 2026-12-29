@@ -34,12 +34,12 @@ worktree after reviewing the target revision. Check the diff and rerun
 the workspace tests.
 
 Libraries can select `toolchains//:asan` to follow the root project's
-address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/v0.4.0/buck/toolchains/workspace.bzl)
+address sanitizer setting. The [toolchains cell](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
 
 ## Select developer tools
 
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/v0.4.0/.buckconfig)
+The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig)
 defines short BXL names in `[bxl_aliases]`. Use `./buck2 bxl compdb -- --help`
 to inspect the selected provider. Remove aliases for a deleted tool when
 editing the manifest. The toolchain supplies `explain` independently.
@@ -48,7 +48,7 @@ The native `mod` commands are available even before any provider is selected.
 ## Share a library through Git
 
 Choose a unique `module()` name such as `calc` in the library's
-`MODULE.bzl`. Keep the starter's `rules_cppm` dependency and
+`MODULE.bzl`. Keep the starter's `package = "buckmod/rules_cppm"` Git pin and
 `platform = ["prelude", "toolchains"]` declaration. The library's `PACKAGE` loads
 `@toolchains//:config.bzl` before it checks whether this is the root.
 Only the consuming root registers toolchains and developer tools.
@@ -77,19 +77,18 @@ buckmod -C ../demo --registry "$REGISTRY_URL" add acme/fmt@1
 ```
 
 For declarations that use a shared version file or register a toolchain,
-use the [bootstrap client](../tools/bootstrap.py) from a Buckmod checkout
-with Python 3.11 or newer. The following examples assume the generated
-project is in `../demo`. For standalone libraries that omit the project
+run [buckmod sync](cli.md#import-after-manual-edits). The examples use
+a generated project in `../demo`. For standalone libraries that omit the project
 launcher, set `BUCK2` to an absolute path to the patched client or install
 it as `buck2` on `PATH`. First add an exact version such as
 `"fmt": "acme/fmt@1"` to `deps` in `MODULE.bzl`. Then import its records.
 
 ```sh
-python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
+buckmod -C ../demo sync --registry "$REGISTRY_URL"
 ```
 
-The client verifies the downloaded index once. It uses `mod requests` to
-look up just the records the graph requires. Commit the updated declaration and lock. Buck2 needs only the
+The CLI verifies the catalog and supplies its records in one invocation.
+Commit the updated declaration and lock. Buck2 needs only the
 resolver and the locked records to replay this choice. Fetching a package
 archive for the first build still requires access to its source URL.
 
@@ -101,7 +100,7 @@ modules, toolchain and developer tools.
 
 ```sh
 cp examples/registry/MODULE.bzl examples/registry/versions.json ../demo/
-python3 -m tools.bootstrap ../demo --registry https://registry.buckmod.dev
+buckmod -C ../demo sync --registry https://registry.buckmod.dev
 (cd ../demo && ./buck2 mod graph && ./buck2 run //app:app)
 ```
 
@@ -123,12 +122,12 @@ When an exact release is missing, import it from the trusted endpoint.
 Supply the URL for each import. Upgrade the launcher to change the resolver.
 
 ```sh
-python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
+buckmod -C ../demo sync --registry "$REGISTRY_URL"
 ```
 
 For an audited import, the HTTP client also accepts `--snapshot SHA256`
 alongside the URL. The digest identifies the download only. The client
-restores the previous lock if verification fails.
+restores its own writes on verification failure and preserves detected concurrent edits.
 Keep builds idle during an update and review the resulting diff.
 
 ## Build a locked project
@@ -154,9 +153,9 @@ Buckmod reads the lock as a tracked file before loading build targets.
 After changing the manifest or launcher, regenerate the lock
 with the commands above. Use a shared base URL for other machines.
 
-For the SDK examples below, copy `clangup.bzl` from a reviewed
-`rules_cpp_toolchain` checkout to `../demo/buck/clangup.bzl` and commit it.
-The root loads this adapter before package cells are available.
+The starter includes `buck/clangup.bzl` from its pinned toolchain revision.
+The root loads it before package cells are available. When updating the
+toolchain, review the adapter at the same revision and update both together.
 On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
 over `../demo/MODULE.bzl`, keep the example `versions.json` and repeat the import to use a pinned Clang
 from R2. The example still uses host libraries. With the original
@@ -178,7 +177,7 @@ checkout with a registry serving the requested releases.
 ```sh
 cp examples/registry/versions.json ../demo/
 cp examples/registry/linux-sdk.bzl ../demo/MODULE.bzl
-python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
+buckmod -C ../demo sync --registry "$REGISTRY_URL"
 cd ../demo
 ./buck2 mod resolve
 ./buck2 mod check

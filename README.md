@@ -52,7 +52,8 @@ buckmod outdated
 buckmod update --dry-run
 ```
 
-The [dependency editor](docs/cli.md) supports `add`, `remove` and `update`.
+The [Rust client](docs/cli.md) imports records with `buckmod sync`.
+Use `add`, `remove` and `update` to edit direct dependencies.
 Review a diff and confirm by default, or use `--yes` to apply directly.
 The editor runs the project's `buck2 mod resolve` and `buck2 mod check`
 after each accepted edit. Commit the declaration and lock together.
@@ -161,8 +162,8 @@ for local paths, conflict handling and producer lock requirements.
 
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
-The client reads the registry over HTTP and uses `mod requests` to supply
-only the records the graph needs. The resolver locks those records.
+Run `buckmod sync`. The Rust client supplies the verified index once.
+The resolver selects exact records for replay.
 Registry discovery and cache state stay outside Buck2. For a local collection of
 release records, pass `./buck2 mod resolve --records records.json`.
 
@@ -201,7 +202,7 @@ The built-in `mod` subcommands remain available during this change.
 
 | Workspace command | Result |
 | --- | --- |
-| `./buck2 mod requests [--records FILE]` | List exact release keys to look up in the catalog. This command leaves the lock unchanged. |
+| `buckmod sync` | Import a verified catalog and check the resulting lock. |
 | `./buck2 mod resolve` | Reuse locked records and direct source metadata to replace the lock if it changed. |
 | `./buck2 mod resolve --records FILE` | Supply additional exact records from a project-relative JSON file for this invocation. |
 | `./buck2 mod check` | Verify the lock, effective settings and registered cells. |
@@ -232,7 +233,13 @@ publication and the responsibilities of each cell.
 
 ### Working-tree integration
 
-[Consumer CI](.github/workflows/consumer.yml) checks the current resolver,
+[Consumer CI](.github/workflows/consumer.yml) expands the release's bundled cell
+and compares its contents with the files selected by `bundle.json`. When they
+differ it builds Buck2 with the checkout's resolver. For local testing set
+`BUCK2` to that executable's absolute path and run
+`python3 tools/check_bundle.py "$BUCK2"` to check which code native commands use.
+
+The integration suite checks the current resolver,
 sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
 place `buck2-cpp-starter`, `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`

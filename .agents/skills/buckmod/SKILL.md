@@ -23,16 +23,16 @@ Inspect `buckmod outdated --json`. Preview `buckmod add OWNER/NAME@VERSION`,
 `buckmod remove ALIAS` or `buckmod update ALIAS` with `--dry-run`.
 Use `--dev` on add for a root-only dependency. Use `--registry URL` for
 a private catalog. Use explicit `owner/package@version` selectors for
-namespaced dependencies, including siblings from the same owner. Key a
-Git, archive or local source by `owner/package` to share a transitive
-package identity. The default BUCK alias is the final path component.
+namespaced dependencies, including siblings from the same owner. For direct sources,
+put the qualified identity in `package` and keep the alias as the key.
+The Rust CLI defaults to the final path component. Use `--as` to change it.
 Confirm interactively or use `--yes` for an authorized scripted edit.
 The client resolves and verifies accepted edits. Check the resulting
 manifest and lock diff together.
 
 Edit computed pins, overrides and toolchain registrations at their
-definitions, then regenerate the whole lock. Keep the temporary file outside `.buckconfig.d`. A config
-overlay merges keys and can preserve removed cells.
+definitions, then regenerate the lock. Use `buckmod sync` to supply missing
+registry records. Commit the manifest and lock together.
 
 ```sh
 ./buck2 mod resolve
@@ -55,7 +55,7 @@ result after editing a helper.
 
 Use `./buck2 mod graph` and `./buck2 mod explain <module>` to follow requests, pins and
 visible aliases. A label accepted by the CLI may still be invisible in a
-BUCK file. Check that cell's direct `deps`, `rename` and
+BUCK file. Check that cell's direct `deps` keys and
 `platform` imports. Keep the selected toolchain and `dev_deps` at the root.
 Guard test-only labels in shared Starlark code before declaring rules.
 Top-level loads resolve before those guards. Libraries using the C++ starter
@@ -71,12 +71,15 @@ Each source tree needs a committed `.buckconfig.d/modules.lock` with a
 A direct source can satisfy an exact version if its public record declares that
 version. Use root `overrides` for graph-wide replacements. Confirm transitive
 local paths and file Git origins at the root. Keep local paths project-relative.
-Use `local_paths` to keep a registry record's edges while editing its files.
+Key `deps` and `dev_deps` by local alias. Keep identity explicit with
+`"wire": "acme/codec@1"` or `"wire": local("libs/codec", package = "acme/codec")`.
+Use `overrides = {"acme/codec": checkout("libs/codec")}` to keep the
+published edges while editing files. Load `checkout` from `@buckmod//:defs.bzl`.
 
 Toolchain callbacks use `ctx.release("component@version")` to retrieve a
 complete target map. A missing release requires an explicit import.
-Copy `clangup.bzl` from rules_cpp_toolchain into the root as `buck/clangup.bzl`
-for pinned SDKs. The root can pass explicit clangup release records via `releases`. See
+Use the starter's `buck/clangup.bzl` for pinned SDKs. Keep the adapter
+in sync with the selected rules_cpp_toolchain revision. The root can pass explicit clangup release records via `releases`. See
 [direct toolchains](../../../docs/toolchains.md#use-direct-sources). Run `./buck2 mod resolve` in
 each producer and check its lock before tagging. The bundled resolver reads
 direct producer locks through Buck2. Transitive source edges come from their locks.
@@ -102,13 +105,11 @@ the template and run `uvx copier update --trust`. Check the resulting diff.
 
 For an existing project, select exact releases in `MODULE.bzl` first.
 [Import the selected records](../../../docs/workspaces.md#select-a-registry).
-From a Buckmod checkout, run `python3 -m tools.bootstrap ../demo --registry URL`
+With the Rust client installed, run `buckmod -C ../demo sync --registry URL`
 to import missing releases. The URL is needed for each import. For a
 project-relative JSON release map, run `./buck2 mod resolve --records FILE`
 in the project. Review the manifest and lock together. Subsequent checks
-reuse locked metadata. Use `./buck2 mod requests`
-to inspect the keys the import client looks up in its verified index.
-A missing record needs another import. Keep the
+reuse locked metadata. A missing record needs another import. Keep the
 public projection separate from development tools and SDKs
 in `# buckmod.records`. Verify the origin of records before trusting a lock.
 
@@ -129,7 +130,9 @@ namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
 Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
 `buck2-cpp-starter` and the three C++ rule repositories,
 run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
-working trees. Set `BUCK2` to the absolute path of the patched client to override the bundled launcher. Run
+working trees. Set `BUCK2` to the patched binary's absolute path. Check
+`python3 tools/check_bundle.py "$BUCK2"` against the local Starlark files.
+Build the client with `cargo build --locked --manifest-path cli/Cargo.toml` before running
 `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests`
 in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.

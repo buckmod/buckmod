@@ -71,7 +71,7 @@ class LockTest(Workspace):
 
     def test_effective_config_and_local_override(self):
         self.project(
-            'manifest = module("app", deps={"lib":"1"}, local_paths={"lib":"src/lib"})\n',
+            'manifest = module("app", deps={"lib":"1"}, overrides={"lib":{"checkout":"src/lib"}})\n',
             {"lib@1": {}},
         )
         original = self.resolve()
@@ -134,21 +134,15 @@ class LockTest(Workspace):
         (self.root / "records.json").write_text(json.dumps({"org/lib@1": {}}))
         self.run_mod("resolve", "--records", "records.json", error="app requires lib@1")
 
-    def test_import_requests(self):
+    def test_single_pass_import(self):
         self.project(
             'manifest = module("app", deps={"api":"org/api@1"}, overrides={"org/base":"2"})\n',
             {},
         )
         records = self.root / "records.json"
 
-        def requests():
-            return json.loads(self.run_mod("requests", "--records", "records.json"))
-
-        self.assertEqual(requests(), ["org/api@1"])
         release = {"url": "https://example.org/a", "sha256": "a" * 64}
         rows = {"org/api@1": dict(release, deps={"base": "org/base@1"})}
-        records.write_text(json.dumps(rows))
-        self.assertEqual(requests(), ["org/base@1", "org/base@2"])
         rows["org/base@2"] = release
         records.write_text(json.dumps(rows))
         self.run_mod(
@@ -157,10 +151,44 @@ class LockTest(Workspace):
         self.assertFalse(self.lock.exists())
         rows["org/base@1"] = release
         records.write_text(json.dumps(rows))
-        self.assertEqual(requests(), [])
         self.resolve()
         self.assertIn("org/base@1", self.lock.read_text().splitlines()[1])
         self.assertIn("org/base@2", self.lock.read_text().splitlines()[2])
+
+    def test_development_alias_is_private(self):
+        entry = {"url": "https://example.org/tool.tar", "sha256": "c" * 64}
+        self.project(
+            'manifest = module("lib", dev_deps={"runner":"org/tool@1"})\n',
+            {"org/tool@1": dict(entry, dev_only=True)},
+        )
+        data = self.resolve()
+        self.assertNotIn("runner", data.splitlines()[1])
+        self.manifest.write_text(
+            self.manifest.read_text().replace("runner", "test_tool")
+        )
+        self.assertEqual(self.resolve().splitlines()[1], data.splitlines()[1])
+        lib = self.root / "vendor/lib/.buckconfig.d"
+        lib.mkdir(parents=True)
+        (lib / "modules.lock").write_text(data)
+        self.manifest.write_text(
+            'load("@buckmod//:defs.bzl", "module", "local")\n'
+            'manifest = module("app", deps={"api":local("vendor/lib", package="lib")})\n'
+        )
+        self.run_mod("resolve")
+        self.check()
+        self.assertNotIn("org/tool", self.lock.read_text())
+
+    def test_catalog_depth_and_pruning(self):
+        release = {"url": "https://example.org/module.tar", "sha256": "b" * 64}
+        index = {"org/p11@1": release}
+        for i in reversed(range(11)):
+            index[f"org/p{i}@1"] = dict(release, deps={"next": f"org/p{i + 1}@1"})
+        self.project('manifest = module("app", deps={"first":"org/p0@1"})\n', index)
+        self.assertIn("org/p11@1", self.resolve())
+        self.manifest.write_text(self.manifest.read_text().replace("p0@", "p1@"))
+        index["org/p0@1"] = dict(release, sha256="a" * 64)
+        (self.root / "records.json").write_text(json.dumps(index))
+        self.assertNotIn("org/p0@1", self.resolve())
 
     def test_toolchain_callback_change(self):
         self.project(
@@ -221,7 +249,7 @@ class LockTest(Workspace):
 
         self.project(
             'manifest = module("app", deps={"left":"1", "right":"1"}, '
-            'local_paths={"left":"l", "right":"r", "common":"c"})\n',
+            'overrides={"left":{"checkout":"l"}, "right":{"checkout":"r"}, "common":{"checkout":"c"}})\n',
             pair("1"),
         )
         original = self.resolve()

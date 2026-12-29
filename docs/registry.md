@@ -111,7 +111,7 @@ snapshot bytes. Use 64 lowercase hexadecimal digits.
 }
 ```
 
-The [client](../registry/protocol.py) derives the snapshot URL from the
+The [client](../cli/src/registry.rs) derives the snapshot URL from the
 base and digest. It rejects duplicate keys, unknown schemas and extra
 fields. An explicit `--snapshot` bypasses `latest.json`. The client checks
 the archive digest before updating the project. Review the endpoint and
@@ -121,8 +121,8 @@ executable build rules.
 The snapshot is a transfer format between the server and the import client.
 The client checks the compressed digest before reading the single regular
 `index.json` member. It limits both the download and decompressed archive
-to 64 MiB. It answers `mod requests` locally from the verified index and passes
-only the requested records to `mod resolve --records`. It checks the
+to 64 MiB. It passes the verified index to `mod resolve --records`
+once. The resolver selects the records to keep. The CLI checks the
 resulting lock and removes the temporary file. The project stores the
 [exact records needed for replay](resolution.md#replaying-exact-records).
 Another client can supply the same map directly from a local directory or
@@ -132,7 +132,11 @@ a per-package service. See [workspace updates](workspaces.md#update-a-project).
 
 Official module keys use `owner/package@version`. Private static catalogs can also use `name@version`. An ordinary package supplies an
 archive URL and SHA-256, an optional `strip_prefix` and its public
-dependency metadata. The following example points to an upstream archive.
+dependency metadata. The `deps` keys are local aliases. For namespaced
+packages their values must be fully qualified, even for another package
+under the same owner. Development dependencies belong to the root lock.
+The [shared examples](../tests/metadata.json) exercise the same public
+record contract in the resolver, publisher and Registry Worker.
 
 ```json
 {
@@ -140,6 +144,7 @@ dependency metadata. The following example points to an upstream archive.
     "url": "https://example.org/calc-1.tar.gz",
     "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "strip_prefix": "calc-1",
+    "deps": {"wire": "acme/codec@1"},
     "platform": ["prelude", "toolchains"]
   }
 }
@@ -182,7 +187,7 @@ For an existing workspace whose resolver supports namespaced dependencies,
 select versions available in this catalog and import their records.
 
 ```sh
-python3 -m tools.bootstrap ../demo --registry http://127.0.0.1:8137
+buckmod -C ../demo sync --registry http://127.0.0.1:8137
 (cd ../demo && ./buck2 run //app:app)
 ```
 
@@ -216,6 +221,7 @@ Run these commands in Buckmod. The static tests use pinned fixtures under
 `registry/tests/fixtures`. Set `BUCKMOD_DATA` to select equivalent test records.
 
 ```sh
+cargo build --locked --manifest-path cli/Cargo.toml
 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_GCC=1 python3 -m unittest discover -v -s registry/tests
 BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s registry/tests

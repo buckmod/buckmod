@@ -56,7 +56,9 @@ class Sources(Workspace):
     def test_qualified_source_replay(self):
         self.project()
         pin = self.archive("fmt", {LOCK: record("fmt", version="1")})
-        self.manifest.write_text(module("api", deps={"org/fmt": pin}))
+        self.manifest.write_text(
+            module("api", deps={"fmt": dict(pin, package="org/fmt")})
+        )
         self.run_mod("resolve")
         api = self.archive("api", {LOCK: self.lock.read_text()})
         self.manifest.write_text(module("consumer", deps={"api": api}))
@@ -93,7 +95,7 @@ class Sources(Workspace):
     def test_no_ambient_records(self):
         self.project({"x@1": {}})
         self.manifest.write_text(
-            module("app", deps={"x": "1"}, local_paths={"x": "src"})
+            module("app", deps={"x": "1"}, overrides={"x": {"checkout": "src"}})
         )
         self.run_mod("resolve", error="requires x@1")
         self.assertFalse(self.lock.exists())
@@ -182,7 +184,7 @@ class Sources(Workspace):
         left = self.git(
             "left",
             {
-                LOCK: record("left", deps={"common": "1"}, rename={"common": "api"}),
+                LOCK: record("left", deps={"api": "common@1"}),
                 "BUCK": 'load("@api//:api.bzl", "value")\nfilegroup(name=value, srcs=[], visibility=["PUBLIC"])',
             },
         )

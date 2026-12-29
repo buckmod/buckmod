@@ -36,9 +36,9 @@ load("@buckmod//:defs.bzl", "local", "module", "toolchain")
 
 manifest = module(
     "app",
-    deps = {"rules_cppm": local("vendor/rules_cppm")},
-    dev_deps = {"cpp_devtools": local("vendor/cpp_devtools")},
-    toolchains = [toolchain("rules_cpp_toolchain", local("vendor/rules_cpp_toolchain"))],
+    deps = {"rules_cppm": local("vendor/rules_cppm", package = "buckmod/rules_cppm")},
+    dev_deps = {"cpp_devtools": local("vendor/cpp_devtools", package = "buckmod/cpp_devtools")},
+    toolchains = [toolchain("buckmod/rules_cpp_toolchain", local("vendor/rules_cpp_toolchain"))],
 )
 ```
 
@@ -52,8 +52,8 @@ file at the project root.
 python3 tools/buckmod/tools/clangup_index.py clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 > releases.json
 ```
 
-Copy `clangup.bzl` from the rules_cpp_toolchain source tree to
-`buck/clangup.bzl` in the root project. Keep this file in Git because the
+The starter includes `buck/clangup.bzl`. For a custom workspace copy it
+from the selected rules_cpp_toolchain revision. Commit the adapter because the
 resolver loads the manifest before creating the toolchain cell.
 Load `load("//:releases.json", releases = "value")` and
 `load("//buck:clangup.bzl", "clangup", "sdk")` at the top
@@ -63,6 +63,7 @@ Commit them alongside the lock. Buck2 fetches the selected artifacts on demand.
 
 ```python
 clangup(
+    module_name = "buckmod/rules_cpp_toolchain",
     rules = local("vendor/rules_cpp_toolchain"),
     releases = releases,
     compiler = "clang@23.1.8-1",
@@ -104,7 +105,7 @@ the compiler, library and developer tools.
 The resolver rejects two implementations of the same role. A project
 can register distinct roles together. `toolchains//` sees the root,
 Prelude and the registered rule packages. Each implementation sees its
-own declared dependencies. The root can use `local_paths` for an
+own declared dependencies. The root can use `checkout(...)` in `overrides` for an
 implementation under development. Its registry record still determines
 the role and dependency edges.
 
@@ -119,7 +120,7 @@ Each official package uses its repository root as the cell root.
 Git, HTTP archives and local checkouts can supply the same rules.
 The application owns `buck/config`, `buck/toolchains`,
 optional `buck/platforms`, `PACKAGE`, compiler settings and the platform
-detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/v0.4.0) for a complete workspace.
+detector. See [the starter](https://github.com/buckmod/buck2-cpp-starter/tree/main) for a complete workspace.
 Use the [Buckmod launcher](../buck2) for HTTP cells
 and strict mappings. Remove handwritten cell definitions for packages managed by the lock.
 The [inline test fixture](../tests/fixtures/inline/library.bzl) adds

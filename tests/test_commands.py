@@ -32,7 +32,7 @@ show = bxl_main(impl = _run, cli_args = {"text": cli_args.string()})
         self.assertIn("resolve", self.buck("mod", "--help"))
         self.assertIn("resolve", self.buck("help", "mod"))
         for tools in [True, False, True]:
-            fields = 'dev_deps={"tools":"1"}, rename={"tools":"dev"}, ' if tools else ""
+            fields = 'dev_deps={"dev":"tools@1"}, ' if tools else ""
             manifest.write_text(
                 'load("@buckmod//:defs.bzl", "module", "toolchain")\n'
                 'manifest = module("app", deps={"lib":"1"}, '

@@ -16,10 +16,6 @@ class SDK(test_registry.Workspace):
         self.project = self.work / "demo"
         self.copy_project(self.project)
         shutil.copyfile(
-            self.sources / "rules_cpp_toolchain/clangup.bzl",
-            self.project / "buck/clangup.bzl",
-        )
-        shutil.copyfile(
             test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "MODULE.bzl"
         )
         self.addCleanup(self.buck, "kill")
@@ -31,9 +27,9 @@ class SDK(test_registry.Workspace):
         )
 
     def resolve(self):
-        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
-        (self.cfg / "modules.lock").write_text(lock)
-        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        lock = (self.cfg / "modules.lock").read_text()
         return {
             k: json.loads(v)
             for line in lock.splitlines()

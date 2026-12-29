@@ -38,13 +38,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Resolve the workspace with records from one verified registry snapshot
+    Sync {
+        /// Use an immutable snapshot instead of latest.json
+        #[arg(long)]
+        snapshot: Option<String>,
+    },
     /// Add owner/package[@version] or a pinned source by package identity
     Add {
         package: String,
         /// Declare a development dependency
         #[arg(long)]
         dev: bool,
-        /// Local name for a registry package
+        /// Local name for this direct dependency
         #[arg(long = "as", value_name = "ALIAS")]
         alias: Option<String>,
         #[command(flatten)]
@@ -112,14 +118,17 @@ fn validate_hash(kind: &str, value: &str) -> Result<()> {
 }
 
 impl Source {
-    fn declaration(&self) -> Result<Option<(&'static str, String)>> {
+    fn declaration(&self, package: Option<&str>) -> Result<Option<(&'static str, String)>> {
         // JSON quoting also protects quotes and backslashes in Starlark strings.
         let quote = |s: &str| serde_json::to_string(s).unwrap();
+        let package = package
+            .map(|name| format!(", package = {}", quote(name)))
+            .unwrap_or_default();
         if let (Some(origin), Some(rev)) = (&self.git, &self.rev) {
             validate_hash("git", rev)?;
             return Ok(Some((
                 "git",
-                format!("git({}, commit = \"{rev}\")", quote(origin)),
+                format!("git({}, commit = \"{rev}\"{package})", quote(origin)),
             )));
         }
         if let (Some(url), Some(hash)) = (&self.archive, &self.sha256) {
@@ -131,7 +140,10 @@ impl Source {
                 .unwrap_or_default();
             return Ok(Some((
                 "archive",
-                format!("archive({}, sha256 = \"{hash}\"{prefix})", quote(url)),
+                format!(
+                    "archive({}, sha256 = \"{hash}\"{prefix}{package})",
+                    quote(url)
+                ),
             )));
         }
         if let Some(path) = &self.path {
@@ -140,7 +152,7 @@ impl Source {
                     .all(|part| token(part) && !part.contains('+')),
                 "expected a normalized project-relative path"
             );
-            return Ok(Some(("local", format!("local({})", quote(path)))));
+            return Ok(Some(("local", format!("local({}{package})", quote(path)))));
         }
         Ok(None)
     }
@@ -180,7 +192,9 @@ fn outdated(manifest: &Manifest, index: Option<&Index>, json: bool) -> Result<()
                 };
                 (package.as_str(), version.as_str(), vs, status)
             }
-            Pin::Source { kind, value, .. } => (*kind, value.as_str(), vec![], "pinned"),
+            Pin::Source { package, value, .. } => {
+                (package.as_str(), value.as_str(), vec![], "pinned")
+            }
             Pin::Computed => ("expression", "-", vec![], "manual"),
         };
         let best = latest(&available);
@@ -298,11 +312,22 @@ fn run(cli: Cli) -> Result<()> {
     let root = cli.project.canonicalize()?;
     let src = fs::read_to_string(root.join("MODULE.bzl"))
         .context("read MODULE.bzl at the workspace root")?;
+    if let Action::Sync { snapshot } = &cli.command {
+        ensure!(
+            !cli.dry_run,
+            "sync installs a lock. Use mod graph to inspect the current graph"
+        );
+        let index = Index::load(&cli.registry, cli.offline, snapshot.as_deref())?;
+        workspace::apply(&root, &src, &src, Some(&index), true, false)?;
+        println!("{}", index.digest);
+        return Ok(());
+    }
     let manifest = Manifest::parse(&src)?;
     let mut index = None;
-    let load = || Index::load(&cli.registry, cli.offline);
+    let load = || Index::load(&cli.registry, cli.offline, None);
     let mut edits = vec![];
     match cli.command {
+        Action::Sync { .. } => unreachable!(),
         Action::Outdated { json } => {
             if manifest
                 .entries
@@ -324,31 +349,28 @@ fn run(cli: Cli) -> Result<()> {
                 id.split('/').count() <= 2 && id.split('/').all(token) && !id.contains('+'),
                 "invalid package {id}"
             );
-            let (name, helper, value) = if let Some((kind, text)) = source.declaration()? {
-                ensure!(
-                    v.is_none() && alias.is_none(),
-                    "use add NAME or add OWNER/NAME for a direct source"
-                );
-                (id, Some(kind), text)
-            } else {
-                let name = alias
-                    .as_deref()
-                    .unwrap_or_else(|| id.rsplit('/').next().unwrap());
-                ensure!(
-                    token(name) && !name.contains('+'),
-                    "invalid dependency name {name}"
-                );
-                let fetched = load()?;
-                let version = select(&fetched, id, v)?;
-                index = Some(fetched);
-                let request = if id.contains('/') {
-                    format!("{id}@{version}")
+            let name = alias
+                .as_deref()
+                .unwrap_or_else(|| id.rsplit('/').next().unwrap());
+            ensure!(
+                token(name) && !name.contains('+'),
+                "invalid dependency name {name}"
+            );
+            let (helper, value) =
+                if let Some((kind, text)) = source.declaration((id != name).then_some(id))? {
+                    ensure!(v.is_none(), "use a package name with a direct source");
+                    (Some(kind), text)
                 } else {
-                    ensure!(id == name, "--as requires owner/package");
-                    version
+                    let fetched = load()?;
+                    let version = select(&fetched, id, v)?;
+                    index = Some(fetched);
+                    let request = if id != name {
+                        format!("{id}@{version}")
+                    } else {
+                        version
+                    };
+                    (None, format!("\"{request}\""))
                 };
-                (name, None, format!("\"{request}\""))
-            };
             edits = manifest.add(if dev { "dev_deps" } else { "deps" }, name, &value, helper)?;
         }
         Action::Remove { names } => {
@@ -364,6 +386,10 @@ fn run(cli: Cli) -> Result<()> {
         }
     }
     let proposed = edit::apply(&src, edits)?;
+    if proposed == src {
+        eprintln!("No dependency changes.");
+        return Ok(());
+    }
     workspace::apply(&root, &src, &proposed, index.as_ref(), cli.yes, cli.dry_run)
 }
 

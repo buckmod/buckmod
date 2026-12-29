@@ -125,13 +125,6 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
 
         rules = self.archive("rules", tree(self.packages / "rules_cppm"))
         checks = self.archive("devtools", tree(self.packages / "cpp_devtools"))
-        # Pin the same package identity that the tested toolchain requests.
-        lock = self.packages / "rules_cpp_toolchain/.buckconfig.d/modules.lock"
-        public = json.loads(
-            lock.read_text().splitlines()[1].removeprefix("# buckmod.package ")
-        )
-        selector = public["public"]["deps"]["rules_cppm"]
-        identity = selector.rpartition("@")[0] or "rules_cppm"
         for name, data in tree(self.packages / "rules_cpp_toolchain").items():
             file = self.root / "compiler" / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -143,17 +136,15 @@ manifest = module("{name}", deps={deps!r}, dev_deps={dev_deps!r},
         ).write_text(f"""load("@buckmod//:defs.bzl", "archive", "local", "module", "toolchain")
 manifest = module(
     "demo",
-    deps = {{{identity!r}: archive(**{rules!r})}},
-    dev_deps = {{"cpp_devtools": archive(**{checks!r})}},
-    toolchains = [toolchain("rules_cpp_toolchain", local("compiler"))],
+    deps = {{"rules_cppm": archive(package="buckmod/rules_cppm", **{rules!r})}},
+    dev_deps = {{"cpp_devtools": archive(package="buckmod/cpp_devtools", **{checks!r})}},
+    toolchains = [toolchain("buckmod/rules_cpp_toolchain", local("compiler"))],
 )
 """)
         self.run_mod("resolve")
         self.run_mod("check")
         settings = configparser.ConfigParser(interpolation=None)
-        settings.read(
-            [self.root / ".buckconfig", cfg / "modules.lock"]
-        )
+        settings.read([self.root / ".buckconfig", cfg / "modules.lock"])
         self.assertNotIn("registry", settings["cells"])
         self.assertEqual(settings["cell_mappings"]["buckmod"], "root")
         self.assertNotIn("/registry.tar.gz", self.requests)
@@ -166,9 +157,7 @@ manifest = module(
         implementation = self.root / "compiler/.buckconfig.d/modules.lock"
         originals = {p: p.read_text() for p in (root, implementation)}
         for p, content in originals.items():
-            p.write_text(
-                content.replace('"rules_cpp_toolchain"', '"alternate_compiler"')
-            )
+            p.write_text(content.replace("rules_cpp_toolchain", "alternate_compiler"))
         self.run_mod("resolve")
         self.run_mod("check")
         self.buck("run", "//app:app")
@@ -179,18 +168,14 @@ manifest = module(
         self.run_mod("check")
 
         if path := os.getenv("BUCKMOD_TEST_RELEASES"):
-            shutil.copyfile(
-                self.packages / "rules_cpp_toolchain/clangup.bzl",
-                self.root / "buck/clangup.bzl",
-            )
             shutil.copyfile(path, self.root / "releases.json")
             manifest = self.root / "MODULE.bzl"
             manifest.write_text(
                 'load("//:releases.json", releases = "value")\n'
                 'load("//buck:clangup.bzl", "clangup", "sdk")\n'
                 + manifest.read_text().replace(
-                    'toolchain("rules_cpp_toolchain", local("compiler"))',
-                    'clangup(rules=local("compiler"), releases=releases, compiler="clang@23.1.8-1", '
+                    'toolchain("buckmod/rules_cpp_toolchain", local("compiler"))',
+                    'clangup(module_name="buckmod/rules_cpp_toolchain", rules=local("compiler"), releases=releases, compiler="clang@23.1.8-1", '
                     'host="x86_64-unknown-linux-gnu", runtime="libcxx@23.1.8-1", '
                     'targets={"host": sdk("x86_64-unknown-linux-gnu", "el7@2026.12.1-1")})',
                 )
@@ -201,7 +186,8 @@ manifest = module(
             self.run_mod("resolve")
             self.run_mod("check")
             self.assertIn(
-                "el7@2026.12.1-1", self.run_mod("explain", "rules_cpp_toolchain")
+                "el7@2026.12.1-1",
+                self.run_mod("explain", "buckmod/rules_cpp_toolchain"),
             )
             self.buck("run", "//app:app", timeout=600)
 

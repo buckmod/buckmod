@@ -5,32 +5,17 @@ import json
 import os
 import shutil
 import subprocess
-from unittest.mock import patch
 
 import test_registry
+from test_registry import sync
 
-from tools.bootstrap import bootstrap, import_records, resolve
 
-
-class Bootstrap(test_registry.Workspace):
-    def test_filter_import(self):
-        path = self.work / "selected.json"
-        index = {"org/api@1": {}, "org/unrelated@1": {}}
-        with (
-            patch(
-                "tools.bootstrap.command",
-                side_effect=['["org/api@1"]', '["org/withdrawn@1"]'],
-            ),
-            patch("tools.bootstrap.resolve") as final,
-        ):
-            import_records(self.work, path, index)
-        self.assertEqual(json.loads(path.read_bytes()), {"org/api@1": {}})
-        final.assert_called_once_with(self.work, "--records", "selected.json")
-
+class Sync(test_registry.Workspace):
     def git_workspace(self, project):
         self.copy_project(project, catalog=False)
         try:
-            resolve(project)
+            for action in ("resolve", "check"):
+                subprocess.run(["./buck2", "mod", action], cwd=project, check=True)
         finally:
             subprocess.run(
                 ["./buck2", "kill"], cwd=project, capture_output=True, check=False
@@ -38,7 +23,7 @@ class Bootstrap(test_registry.Workspace):
 
     def registry_workspace(self, project):
         self.copy_project(project)
-        return bootstrap(project, self.origin)
+        return sync(project, self.origin)
 
     def test_git_cells(self):
         self.project = self.work / "git-consumer"
@@ -58,9 +43,9 @@ class Bootstrap(test_registry.Workspace):
             {
                 "prelude": "bundled",
                 "buckmod": "bundled",
-                "rules_cppm": "git",
-                "rules_cpp_toolchain": "git",
-                "cpp_devtools": "git",
+                "_bmr_buckmod__rules_cppm": "git",
+                "_bmr_buckmod__rules_cpp_toolchain": "git",
+                "_bmr_buckmod__cpp_devtools": "git",
             },
         )
         self.buck("run", "//app:app")
@@ -71,10 +56,8 @@ class Bootstrap(test_registry.Workspace):
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
         graph = self.buck("mod", "graph")
         self.assertNotIn("registry@", graph)
-        self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
+        self.assertIn("toolchain cxx -> buckmod/rules_cpp_toolchain@git.", graph)
         self.assertTrue(self.buck("bxl", "compdb", "--", "--target", "root//app:app"))
-        with self.assertRaisesRegex(ValueError, "--registry"):
-            bootstrap(self.project)
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
 
     def test_git_alias_lifecycle(self):
@@ -146,7 +129,7 @@ class Bootstrap(test_registry.Workspace):
         settings.read(self.project / ".buckconfig.d/modules.lock")
         self.assertEqual(
             set(settings["cell_mappings"]["demo"].split(",")),
-            {"prelude", "rules_cppm", "toolchains"},
+            {"prelude", "rules_cppm=_bmr_buckmod__rules_cppm", "toolchains"},
         )
         self.buck("run", "//app:app")
         if os.getenv("BUCKMOD_TEST_GCC"):
@@ -172,10 +155,27 @@ class Bootstrap(test_registry.Workspace):
 
         http_lock = lock(snapshot)
         git_lock = lock(git)
-        self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
+        commit = git_lock["external_cell__bmr_buckmod__rules_cpp_toolchain"][
+            "commit_hash"
+        ]
         self.assertEqual(
-            dict(git_lock["cell_mappings"]), dict(http_lock["cell_mappings"])
+            (git / "buck/clangup.bzl").read_bytes(),
+            subprocess.check_output(
+                [
+                    "git",
+                    "-C",
+                    self.sources / "rules_cpp_toolchain",
+                    "show",
+                    commit + ":clangup.bzl",
+                ]
+            ),
         )
+        self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
+        for key in ["rules_cppm", "cpp_devtools", "rules_cpp_toolchain"]:
+            self.assertEqual(
+                git_lock["buckmod_packages"]["_bmr_buckmod__" + key], "buckmod/" + key
+            )
+        self.assertNotIn("rules_cppm", git_lock["cells"])
         self.assertEqual(
             git_lock["buckmod"]["toolchains"], http_lock["buckmod"]["toolchains"]
         )
@@ -187,30 +187,16 @@ class Bootstrap(test_registry.Workspace):
         for name, version in versions.items():
             cell = "external_cell_" + name
             self.assertEqual(
-                git_lock[cell]["git_origin"], (self.sources / name).as_uri()
+                git_lock["external_cell__bmr_buckmod__" + name]["git_origin"],
+                (self.sources / name).as_uri(),
             )
             self.assertEqual(
-                git_lock[cell]["commit_hash"], starter[cell]["commit_hash"]
+                git_lock["external_cell__bmr_buckmod__" + name]["commit_hash"],
+                starter["external_cell__bmr_buckmod__" + name]["commit_hash"],
             )
             entry = index[f"{name}@{version}"]
             for key in ("url", "sha256"):
                 self.assertEqual(http_lock[cell][key], entry[key])
-
-    def test_first_attachment_rolls_back(self):
-        project = self.work / "invalid"
-        with self.assertRaisesRegex(ValueError, "existing workspace"):
-            bootstrap(project, self.origin)
-        self.copy_project(project, catalog=False)
-        cfg = project / ".buckconfig.d"
-        with self.assertRaisesRegex(ValueError, "--registry"):
-            bootstrap(project, snapshot="0" * 64)
-        with (
-            patch("tools.bootstrap.discover", return_value=("a" * 64, {})),
-            patch("tools.bootstrap.import_records", side_effect=RuntimeError("failed")),
-            self.assertRaisesRegex(RuntimeError, "failed"),
-        ):
-            bootstrap(project, self.origin)
-        self.assertFalse((cfg / "modules.lock").exists())
 
     def test_refresh_source_dependency(self):
         self.serve()
@@ -242,7 +228,7 @@ class Bootstrap(test_registry.Workspace):
                 'overrides = {"lib": local("lib")}, deps = {"lib": "1", "rules_cppm"',
             )
         )
-        bootstrap(self.project, self.origin)
+        sync(self.project, self.origin)
         self.assertIn("lib@local", self.buck("mod", "graph"))
         self.buck("mod", "check")
         for mode, value in (("debug", "plain"), ("asan", "address")):
@@ -250,7 +236,7 @@ class Bootstrap(test_registry.Workspace):
             self.buck("build", "lib//:mode", "-m", mode, "--out", str(output))
             self.assertEqual(output.read_text().strip(), value)
 
-    def test_bootstrap(self):
+    def test_sync(self):
         _, requests = self.serve()
         self.publish()
         self.project = self.work / "project"
@@ -259,12 +245,12 @@ class Bootstrap(test_registry.Workspace):
         cfg = self.project / ".buckconfig.d"
         snapshot = self.dist / "snapshots" / (digest + ".tar.gz")
         requests.clear()
-        self.assertEqual(bootstrap(self.project, self.origin, snapshot=digest), digest)
+        self.assertEqual(sync(self.project, self.origin, snapshot=digest), digest)
         self.assertNotIn("/latest.json", requests)
         original_snapshot = snapshot.read_bytes()
         snapshot.write_bytes(b"damaged")
-        with self.assertRaisesRegex(ValueError, "snapshot digest"):
-            bootstrap(self.project, self.origin, digest)
+        with self.assertRaises(subprocess.CalledProcessError):
+            sync(self.project, self.origin, digest)
         snapshot.write_bytes(original_snapshot)
         self.buck("run", "//app:app")
         lock = self.project / ".buckconfig.d/modules.lock"
@@ -286,7 +272,7 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         self.publish(candidate)
-        self.assertNotEqual(bootstrap(self.project, self.origin), digest)
+        self.assertNotEqual(sync(self.project, self.origin), digest)
         self.assertEqual(lock.read_bytes(), before)
         module = self.project / "MODULE.bzl"
         original = module.read_text()
@@ -296,7 +282,7 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         with self.assertRaises(subprocess.CalledProcessError):
-            bootstrap(self.project, self.origin)
+            sync(self.project, self.origin)
         self.assertEqual(lock.read_bytes(), before)
         # A conflicting configuration must roll back the lock.
         cfg = lock.parent
@@ -309,7 +295,7 @@ class Bootstrap(test_registry.Workspace):
             )
         )
         with self.assertRaises(subprocess.CalledProcessError):
-            bootstrap(self.project, self.origin)
+            sync(self.project, self.origin)
         local.unlink()
         self.assertEqual(lock.read_bytes(), before)
         self.assertFalse((cfg / "registry").exists())
@@ -318,7 +304,7 @@ class Bootstrap(test_registry.Workspace):
                 'deps = {"rules_cppm"', 'deps = {"demo_lib":"1", "rules_cppm"'
             )
         )
-        self.assertNotEqual(bootstrap(self.project, self.origin), digest)
+        self.assertNotEqual(sync(self.project, self.origin), digest)
         self.assertIn(b"demo_lib", lock.read_bytes())
         self.assertIn("project edit", owned.read_text())
         self.buck("kill")

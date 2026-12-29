@@ -14,57 +14,47 @@ def _key(name, pin):
     # Two incoming paths can legitimately require different commits of one name.
     return json.encode([name, {k: pin[k] for k in sorted(pin)}])
 
-def _visit(public, pool):
-    """Follow original source edges, collecting exact registry requests separately."""
+def _closure(public, pool, release, limit):
+    """Follow original edges even when workspace overrides change the build graph."""
+    sources = {}
+    catalog = {}
     queue = [public]
-    seen = {}
-    versions = {}
-    for _ in range(len(pool) + 2):
+    for _ in range(len(pool) + limit + 1):
         if not queue:
             break
-        deps = queue.pop().get("deps", {})
+        node = queue.pop()
+        deps = node.get("deps", {})
         problem = check_deps(deps, sources = True)
         if problem:
             fail(problem)
         for alias, value in deps.items():
             name, pin = selection(alias, value)
             if type(pin) == "string":
-                versions[name + "@" + pin] = True
+                key = name + "@" + pin
+                if key in catalog:
+                    continue
+                row = release(key)
+                if row == None:
+                    if "/" in name:
+                        fail("Incomplete public closure: missing " + key)
+                    continue
+                if "dev_deps" in row or "rename" in row:
+                    fail("Unexpected public field in " + key)
+                for child, spec in row.get("deps", {}).items():
+                    if type(spec) != "string" or ("/" in name and "/" not in selection(child, spec)[0]):
+                        fail(key + ": expected owner/package@version for " + child)
+                catalog[key] = row
+                queue.append(row)
             elif _portable(pin):
                 key = _key(name, pin)
-                if key not in seen:
+                if key not in sources:
                     if key not in pool:
                         fail("Incomplete public closure for " + name)
-                    seen[key] = pool[key]
+                    sources[key] = pool[key]
                     queue.append(pool[key]["public"])
-    return [seen[k] for k in sorted(seen)], versions
-
-def _subset(versions, index, requested = None):
-    """Copy reachable registry metadata. Workspace-local replacements stay private."""
-    result = {}
-    pending = versions
-    for _ in range(len(index) + 1):
-        if not pending:
-            break
-        batch = pending
-        pending = {}
-        for key in batch:
-            if key in result:
-                continue
-            if requested != None:
-                requested[key] = True
-            if key not in index:
-                if requested == None and "/" in key:
-                    fail("Incomplete public closure: missing " + key)
-                continue
-            entry = index[key]
-            result[key] = {k: v for k, v in entry.items() if k != "dev_deps"}
-            for alias, value in entry.get("deps", {}).items():
-                name, ver = selection(alias, value)
-                if "/" in key and "/" not in name:
-                    fail(key + ": expected owner/package@version for " + alias)
-                pending[name + "@" + ver] = True
-    return {k: result[k] for k in sorted(result)}
+    if queue:
+        fail("Incomplete public closure")
+    return [sources[k] for k in sorted(sources)], {k: catalog[k] for k in sorted(catalog)}
 
 def _merge(table, key, value, name):
     if key not in table:
@@ -89,8 +79,11 @@ def consume(inputs, name, pin, text):
         if key in own:
             fail("Duplicate source in " + name)
         own[key] = row
-    rows, versions = _visit(doc["public"], own)
-    if len(rows) != len(own) or _subset(versions, doc["registry"]) != doc["registry"]:
+    def release(key):
+        return doc["registry"].get(key)
+
+    rows, catalog = _closure(doc["public"], own, release, len(doc["registry"]))
+    if len(rows) != len(own) or catalog != doc["registry"]:
         fail("Unreachable lock record in " + name)
     for row in rows:
         _merge(inputs.sources, _key(row["name"], row["pin"]), row, row["name"])
@@ -113,26 +106,27 @@ def replay(text, inherited, extra):
         rows.append(json.decode(lines[1][len(_MARK):])["registry"])
     if len(lines) > 2 and lines[2].startswith(_PRIVATE):
         rows.append(json.decode(lines[2][len(_PRIVATE):]))
-    for entries in rows + [inherited, extra]:
+    if type(extra) != "dict":
+        fail("Expected an object of exact release records")
+    for entries in rows + [inherited]:
         if type(entries) != "dict":
             fail("Expected an object of exact release records")
         for key, entry in entries.items():
-            if type(entry) != "dict":
-                fail("Invalid release record for " + key)
-            value = entry
-            if "dev_deps" in entry:
-                value = {k: v for k, v in entry.items() if k != "dev_deps"}
-            _merge(result, key, value, key)
-    return result
+            _merge(result, key, entry, key)
 
-def public_requests(m, records, releases, requested):
-    # Root overrides can hide records required by a downstream consumer.
-    _, versions = _visit(m.public, records.sources)
-    _subset(versions, releases, requested)
+    def release(key):
+        # The import index may contain unrelated or withdrawn records. Only
+        # compare identities consulted by a reachable edge or SDK callback.
+        if key in extra:
+            _merge(result, key, extra[key], key)
+        if key in result and type(result[key]) != "dict":
+            fail("Invalid release record for " + key)
+        return result.get(key)
+
+    return struct(release = release, limit = len(result) + len(extra))
 
 def metadata(m, records, releases, used):
-    rows, versions = _visit(m.public, records.sources)
-    public = _subset(versions, releases)
+    rows, public = _closure(m.public, records.sources, releases.release, releases.limit)
     projection = _MARK + json.encode({
         "schema": _SCHEMA,
         "name": m.name,
@@ -149,7 +143,8 @@ def direct_sources(m):
     bindings = {}
     for name, pin in sorted(m.sources.items()):
         bindings[_key(name, pin)] = (name, pin)
-    for name, pin in sorted(m.deps.items()):
+    for alias, value in sorted(m.deps.items()):
+        name, pin = selection(alias, value)
         if type(pin) == "dict" and _portable(pin):
             bindings[_key(name, pin)] = (name, pin)
     return bindings.values()

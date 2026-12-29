@@ -1,6 +1,7 @@
 """Run with buck2 bxl //tests/resolve.bxl:test."""
 
-load("//:defs.bzl", "archive", "git", "local", "module", "toolchain")
+load("//tests:metadata.json", cases = "value")
+load("//:defs.bzl", "archive", "checkout", "git", "local", "module", "toolchain")
 load("//internal:lock.bzl", "render", "sections")
 load("//internal:resolve.bzl", "resolve")
 
@@ -22,7 +23,7 @@ def _reject(spec, index, reason):
 def _diamond():
     index = {
         "a@1": _entry(deps = {"common": "1"}),
-        "b@1": _entry(deps = {"common": "1"}, dev_deps = {"unused": "2"}),
+        "b@1": _entry(deps = {"common": "1"}),
         "common@1": _entry(),
         "common@2": _entry(commit = "b" * 64),
         "test@1": _entry(),
@@ -70,10 +71,10 @@ def _inputs():
     _reject(module("app", deps = deps, dev_deps = deps), {}, "both")
     _reject(module("app", overrides = deps), {}, "Unused")
     for bad in ["../a", "/a", "a//b", "a/../b", "."]:
-        _reject(module("app", local_paths = {"a": bad}), {}, "project-relative")
-    _reject(module("app", local_paths = {"a": "lib", "b": "lib"}), {}, "share a cell")
-    _reject(module("app", local_paths = {"a": "lib", "b": "lib/sub"}), {}, "share a cell")
-    local = module("app", deps = deps, local_paths = {"a": "vendor/a"})
+        _reject(module("app", overrides = {"a": checkout(bad)}), {}, "project-relative")
+    _reject(module("app", overrides = {"a": checkout("lib"), "b": checkout("lib")}), {}, "share a cell")
+    _reject(module("app", overrides = {"a": checkout("lib"), "b": checkout("lib/sub")}), {}, "share a cell")
+    local = module("app", deps = deps, overrides = {"a": checkout("vendor/a")})
     lock = _lock(local, resolve(local, {"a@1": {}}))
     _assert_eq("a = vendor/a" in lock, True)
     _assert_eq("external_cells" in lock, False)
@@ -104,8 +105,8 @@ def _sources():
     _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,fast,prelude,safe,toolchains")
     _reject(m, {}, "Missing source record")
     _reject(module("app", overrides = {"_bmr_meta": pins["fast"]}), {}, "reserved")
-    _reject(module("app", overrides = pins, local_paths = {"safe": "lib"}), {}, "Conflicting source")
-    _reject(module("app", overrides = pins, local_paths = {"nested": "src/safe/lib"}), {}, "share a cell")
+    _reject(module("app", deps = {"safe": pins["safe"]}, overrides = {"safe": checkout("lib")}), {}, "Conflicting source")
+    _reject(module("app", overrides = pins | {"nested": checkout("src/safe/lib")}), {}, "share a cell")
     for pin, message in [
         (local("../dev"), "project-relative"),
         (git(remote = "https://example.org/a", commit = "main"), "full lowercase"),
@@ -136,9 +137,9 @@ def _direct():
     _reject(module("app", deps = {"lib": {"path": "foo", "git": "bar"}}), {}, "one source")
 
 def _imports():
-    m = module("app", deps = {"a": "1", "b": "1", "safe": "1"}, rename = {"safe": "driver"})
+    m = module("app", deps = {"a": "1", "b": "1", "driver": "safe@1"})
     index = {
-        "a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "driver"}),
+        "a@1": _entry(deps = {"driver": "fast@1"}),
         "b@1": _entry(platform = ["toolchains"]),
         "fast@1": _entry(),
         "safe@1": _entry(),
@@ -149,14 +150,14 @@ def _imports():
     _assert_eq(rows["a"], "driver=fast")
     _assert_eq(rows["b"], "toolchains")
     _assert_eq(rows["safe"], "")
-    _assert_eq(graph.nodes["a"].deps, {"fast": "1"})
-    _assert_eq(index["a@1"]["deps"], {"fast": "1"})
+    _assert_eq(graph.nodes["a"].deps, {"driver": "fast@1"})
+    _assert_eq(index["a@1"]["deps"], {"driver": "fast@1"})
     _assert_eq(_lock(m, graph), _lock(m, resolve(m, index)))
-    _reject(m, index | {"a@1": _entry(rename = {"safe": "driver"})}, "undeclared dependency")
+    _reject(m, index | {"a@1": _entry(rename = {"safe": "driver"})}, "Unknown registry field")
     _reject(m, index | {"a@1": _entry(platform = ["root"])}, "Invalid bootstrap")
-    _reject(m, index | {"a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "a"})}, "Invalid dependency alias")
-    _reject(m, index | {"a@1": _entry(deps = {"fast": "1"}, rename = {"fast": "x,b"})}, "Invalid dependency alias")
-    _reject(m, index | {"a@1": _entry(deps = {"fast": "1", "safe": "1"}, rename = {"safe": "fast"})}, "Duplicate dependency alias")
+    _reject(m, index | {"a@1": _entry(deps = {"a": "fast@1"})}, "Invalid dependency alias")
+    _reject(m, index | {"a@1": _entry(deps = {"x,b": "fast@1"})}, "Invalid or reserved")
+    _reject(m, index | {"a@1": _entry(dev_deps = {})}, "Unknown registry field")
     _reject(m, index | {"fast@1": _entry(deps = {"a": "1"})}, "Dependency cycle")
 
 def _archives():
@@ -181,7 +182,7 @@ def _registrations():
         "other@1": _entry(toolchain = "cxx"),
         "cppm@1": _entry(platform = ["prelude", "toolchains"]),
         "tools@1": _entry(dev_only = True, deps = {"cppm": "1"}),
-        "lib@1": _entry(deps = {"cppm": "1"}, dev_deps = {"unused": "1"}, platform = ["toolchains"]),
+        "lib@1": _entry(deps = {"cppm": "1"}, platform = ["toolchains"]),
     }
     cpp = toolchain("rules", "1")
     m = module("app", deps = {"lib": "1"}, dev_deps = {"tools": "1"}, toolchains = [cpp, toolchain("rust", "1")])
@@ -199,18 +200,18 @@ def _registrations():
         toolchains = [cpp],
         deps = {"cppm": "1"},
         dev_deps = {"tools": "1"},
-        local_paths = {"rules": "rules", "cppm": "modules", "tools": "bxl"},
+        overrides = {"rules": checkout("rules"), "cppm": checkout("modules"), "tools": checkout("bxl")},
     )
     local = sections(dev, resolve(dev, index))
-    _assert_eq(local["cells"], dev.local_paths)
+    _assert_eq(local["cells"], dev.checkouts)
     _assert_eq("external_cells" in local, False)
     _assert_eq(local["cell_mappings"]["toolchains"], "cxx_rules=rules,prelude,root")
-    _reject(module("app", toolchains = [cpp], deps = {"lib": "1"}, rename = {"lib": "cxx_rules"}), index, "alias conflict")
+    _reject(module("app", toolchains = [cpp], deps = {"cxx_rules": "lib@1"}), index, "alias conflict")
     _reject(module("app", toolchains = [cpp, cpp]), index, "Duplicate toolchain")
     _reject(module("app", toolchains = [cpp, toolchain("other", "1")]), index, "Multiple toolchains")
     _reject(module("app", toolchains = [toolchain("cppm", "1")]), index, "does not provide")
     _reject(module("app", toolchains = [cpp], overrides = {"rules": "1"}), index, "only in toolchains")
-    _reject(module("app", toolchains = [cpp], deps = {"lib": "1"}, rename = {"lib": "rules"}), index, "alias conflict")
+    _reject(module("app", toolchains = [cpp], deps = {"rules": "lib@1"}), index, "only in toolchains")
     _reject(module("app", deps = {"tools": "1"}), index, "dev_deps")
     _reject(module("app", dev_deps = {"rules": "1"}), index, "registered by the root")
     for name in ["rules", "tools"]:
@@ -236,7 +237,7 @@ def _namespaces():
     _assert_eq(graph.nodes["alpha/log"].aliases["fmt"], "alpha/fmt")
     config = sections(root, graph)
     _assert_eq(config["buckmod_packages"]["_bmr_beta__fmt"], "beta/fmt")
-    mixed = module("app", deps = {"alpha/fmt": local("src"), "log": "alpha/log@1"})
+    mixed = module("app", deps = {"fmt": local("src", package = "alpha/fmt"), "log": "alpha/log@1"})
     pins = {"alpha/fmt": {"name": "alpha/fmt", "public": {"version": "1"}}}
     selected = resolve(mixed, index, pins)
     _assert_eq(selected.root["fmt"], "alpha/fmt")
@@ -254,6 +255,13 @@ def _namespaces():
             fail("Accepted bad registry identity " + bad)
 
 def _test(ctx):
+    for case in cases:
+        row = _entry() | case["entry"]
+        result = resolve(module("app", deps = {"thing": "org/thing@1"}), {
+            "org/thing@1": row,
+            "other/codec@1": _entry(),
+        })
+        _assert_eq((case["name"], type(result) != "string"), (case["name"], case["valid"]))
     _namespaces()
     _registrations()
     _diamond()

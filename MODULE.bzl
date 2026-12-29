@@ -1,11 +1,11 @@
-load("@buckmod//:defs.bzl", "module")
+load("@buckmod//:defs.bzl", "checkout", "module")
 
 manifest = module(
     name = "sample",
     deps = {"left": "1", "right": "1"},
-    local_paths = {
-        "common": "examples/common",
-        "left": "examples/left",
-        "right": "examples/right",
+    overrides = {
+        "common": checkout("examples/common"),
+        "left": checkout("examples/left"),
+        "right": checkout("examples/right"),
     },
 )

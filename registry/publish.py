@@ -203,11 +203,9 @@ def publish(root, sources, output, base_url):
             )
         if not entry.keys() <= {
             "deps",
-            "dev_deps",
             "dev_only",
             "platform",
             "toolchain",
-            "rename",
         }:
             raise ValueError(f"unexpected module fields in {path}")
         if "url" in source:

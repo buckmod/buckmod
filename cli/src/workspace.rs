@@ -2,7 +2,6 @@ use crate::registry::Index;
 use anyhow::{Context, Result, bail, ensure};
 use similar::TextDiff;
 use std::{
-    collections::BTreeMap,
     env, fs,
     io::{self, IsTerminal, Write},
     path::Path,
@@ -13,32 +12,6 @@ use std::{
     },
 };
 use tempfile::NamedTempFile;
-
-fn import_records(
-    index: &Index,
-    path: &Path,
-    mut query: Command,
-    cancelled: &AtomicBool,
-) -> Result<()> {
-    let mut records = BTreeMap::new();
-    query.stderr(std::process::Stdio::inherit());
-    loop {
-        ensure!(!cancelled.load(Ordering::Relaxed), "interrupted");
-        serde_json::to_writer(fs::File::create(path)?, &records)?;
-        let result = query.output().context("run buck2 mod requests")?;
-        ensure!(result.status.success(), "mod requests failed");
-        let keys: Vec<String> = serde_json::from_slice(&result.stdout)?;
-        let before = records.len();
-        for key in keys {
-            if let Some(entry) = index.records.get(&key) {
-                records.insert(key, entry);
-            }
-        }
-        if records.len() == before {
-            return Ok(());
-        }
-    }
-}
 
 fn confirm(old: &str, new: &str, dry_run: bool) -> Result<bool> {
     let diff = TextDiff::from_lines(old, new);
@@ -75,8 +48,8 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn replace(path: &Path, data: &[u8]) -> Result<()> {
-    let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
+fn replace(root: &Path, path: &Path, data: &[u8]) -> Result<()> {
+    let mut tmp = NamedTempFile::new_in(root)?;
     tmp.write_all(data)?;
     if let Ok(meta) = path.metadata() {
         tmp.as_file().set_permissions(meta.permissions())?;
@@ -93,14 +66,11 @@ pub fn apply(
     yes: bool,
     dry_run: bool,
 ) -> Result<()> {
-    if old == new {
-        eprintln!("No dependency changes.");
-        return Ok(());
-    }
+    let editing = old != new;
     let manifest = root.join("MODULE.bzl");
     let lock = root.join(".buckconfig.d/modules.lock");
     let previous = read(&lock)?;
-    if !yes && !confirm(old, new, dry_run)? {
+    if editing && !yes && !confirm(old, new, dry_run)? {
         return Ok(());
     }
 
@@ -138,17 +108,18 @@ pub fn apply(
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, Arc::clone(&cancelled))?;
     }
-    replace(&manifest, new.as_bytes())?;
+    if editing {
+        replace(root, &manifest, new.as_bytes())?;
+    }
     let mut generated = None;
     let result = (|| -> Result<()> {
         if let (Some(index), Some(dir)) = (index, &tmp) {
             let path = dir.path().join("records.json");
             let relative = path.strip_prefix(root)?;
-            let mut query = mod_cmd("requests");
-            query.arg("--records").arg(relative);
-            import_records(index, &path, query, &cancelled)?;
+            serde_json::to_writer(fs::File::create(&path)?, &index.records)?;
             resolve.arg("--records").arg(relative);
         }
+        ensure!(!cancelled.load(Ordering::Relaxed), "interrupted");
         ensure!(
             resolve.status().context("run buck2 mod resolve")?.success(),
             "mod resolve failed"
@@ -158,6 +129,7 @@ pub fn apply(
         ensure!(generated.is_some(), "resolver produced no lock");
         ensure!(
             mod_cmd("check")
+                .stdout(std::process::Stdio::null())
                 .status()
                 .context("run buck2 mod check")?
                 .success(),
@@ -173,14 +145,21 @@ pub fn apply(
     })();
     if let Err(error) = result {
         // Native mod resolve installs its lock only after successful resolution.
+        // Native resolves serialize installation on the workspace directory.
+        let rollback = fs::File::open(root)?;
+        rollback.try_lock().with_context(|| {
+            format!("{error:#}. Another resolver is running. Check workspace files")
+        })?;
         if read(&manifest)?.as_deref() == Some(new.as_bytes()) {
-            replace(&manifest, old.as_bytes())?;
+            if editing {
+                replace(root, &manifest, old.as_bytes())?;
+            }
         } else {
             eprintln!("MODULE.bzl changed during resolution. Keeping the concurrent edit.");
         }
         if generated.is_some() && generated != previous && read(&lock)? == generated {
             if let Some(original) = previous {
-                replace(&lock, &original)?;
+                replace(root, &lock, &original)?;
             } else {
                 fs::remove_file(lock)?;
             }

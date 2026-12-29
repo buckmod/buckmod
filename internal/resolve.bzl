@@ -17,7 +17,7 @@ def pin_label(source):
     return "local"
 
 def _select(m, name, request):
-    if name in m.overrides:
+    if name in m.overrides and name not in m.checkouts:
         return m.overrides[name]
     if type(request) == "string":
         return m.sources.get(name, request)
@@ -29,7 +29,7 @@ def _manifest_error(name, source, record):
     if record.get("pin", source) != source:
         return "Source conflict for {}. Set overrides in MODULE.bzl.".format(name)
     public = record["public"]
-    allowed = ["deps", "rename", "platform", "toolchain", "dev_only", "version"]
+    allowed = ["deps", "platform", "toolchain", "dev_only", "version"]
     if type(public) != "dict" or any([k not in allowed for k in public]):
         return "Invalid public metadata for " + name
     if "version" in public:
@@ -37,8 +37,8 @@ def _manifest_error(name, source, record):
     return None
 
 def _source_error(m, owner, name, source):
-    if name in m.local_paths:
-        return "Conflicting source and local_paths for " + name
+    if name in m.checkouts:
+        return "Conflicting source and checkout for " + name
     if name in m.sources:
         if source != m.sources[name]:
             return "Source conflict for {} between the root and {}. Set overrides in MODULE.bzl.".format(name, owner)
@@ -46,7 +46,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, release, pending, nodes, records, allowed, probing):
+def _expand(m, release, pending, nodes, records, allowed):
     for _ in range(4096):
         if not pending:
             return None
@@ -85,15 +85,13 @@ def _expand(m, release, pending, nodes, records, allowed, probing):
                     )
                 first.requests.append((owner, requested))
                 continue
-            path = m.local_paths.get(name)
+            path = m.checkouts.get(name)
             if source:
                 path = source.get("path")
                 entry = {k: v for k, v in public.items() if k != "version"} | ({} if path else source)
             else:
                 entry = release(label)
                 if entry == None:
-                    if probing:
-                        continue
                     return "{} requires {}. Provide a source or import the exact release with mod resolve --records.".format(owner, label)
             if type(entry) == "dict" and "artifacts" in entry:
                 return label + " is an artifact release, not a module"
@@ -109,7 +107,7 @@ def _expand(m, release, pending, nodes, records, allowed, probing):
             deps = entry.get("deps", {})
             if "/" in name:
                 for alias, pin in deps.items():
-                    if type(pin) == "string" and "@" not in pin:
+                    if type(pin) == "string" and "/" not in selection(alias, pin)[0]:
                         return label + ": expected owner/package@version for " + alias
             nodes[name] = struct(
                 selected = selected,
@@ -164,13 +162,12 @@ def _bind(m, nodes):
         bindings = bind_imports(
             name,
             node.deps,
-            entry.get("rename", {}),
             entry.get("platform", []),
         )
         if type(bindings) == "string":
             return name + ": " + bindings
         node.aliases.update(bindings)
-    root = bind_imports("root", m.deps | m.dev_deps, m.rename, m.bootstrap)
+    root = bind_imports("root", m.deps | m.dev_deps, m.bootstrap)
     if type(root) == "string":
         return root
     roles = {}
@@ -185,7 +182,7 @@ def _bind(m, nodes):
         root[alias] = tc.name
     return root
 
-def resolve(m, releases = {}, records = None, requested = None):
+def resolve(m, releases = {}, records = None):
     """Track the exact module and SDK records consulted by this project."""
     error = check_root(m)
     if error:
@@ -198,9 +195,7 @@ def resolve(m, releases = {}, records = None, requested = None):
 
     used = {}
     def release(key):
-        if requested != None:
-            requested[key] = True
-        entry = releases.get(key)
+        entry = releases(key) if type(releases) == "function" else releases.get(key)
         if entry != None:
             used[key] = entry
         return entry
@@ -211,19 +206,16 @@ def resolve(m, releases = {}, records = None, requested = None):
         (m.name + " (dev)", m.dev_deps, "dev"),
         (m.name, m.deps, None),
     ]:
-        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind, requested != None)
+        error = _expand(m, release, _requests(owner, deps), nodes, lookup, kind)
         if error:
             return error
-    if requested != None and len(used) < len(requested):
-        # Finish this frontier before invoking callbacks on incomplete records.
-        return None
     error = _cycle(nodes)
     if error:
         return error
     aliases = _bind(m, nodes)
     if type(aliases) == "string":
         return aliases
-    for name in list(m.overrides) + list(m.local_paths):
+    for name in m.overrides:
         if name not in nodes:
             return "Unused root override: " + str(name)
     explicit = {}

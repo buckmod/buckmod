@@ -81,17 +81,23 @@ HTTPS or loopback HTTP. Use complete selectors such as
 
 For a source that also appears as a namespaced transitive dependency,
 use its full identity, for example `buckmod add acme/log --path vendor/log`.
-This binds the local alias `log`. Use `acme/log` for update and removal.
+Use `--as logging` to write `"logging": local("vendor/log", package = "acme/log")`.
+Both the alias and unique package identity work for update and removal.
 
 Online lookups refresh `latest.json` once per command and reuse the verified
 archive for its digest. The cache is scoped to the endpoint under
 `$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or
 `~/.cache/buckmod`. Use `--offline` to require a cached index.
-Buck2 may still fetch external cells. Registry edits require a resolver with
-`mod requests`. The CLI answers each round of exact requests from the same
-index. New dependency levels can require additional local Buck2 calls.
-The lock retains the selected records.
-Regular builds and lock replay use the project files.
+Buck2 may still fetch external cells.
+
+### Import after manual edits
+
+Run `buckmod sync` to import metadata for exact declarations, including
+computed Starlark values and toolchains. It verifies the catalog, passes
+the index to a single `mod resolve --records` invocation and runs `mod check`.
+Only the required records enter the lock. The manifest stays unchanged.
+Use `buckmod sync --snapshot SHA256` for a reviewed archive or
+`buckmod sync --offline` to reuse the locally cached index.
 
 ## Git, archives and local directories
 

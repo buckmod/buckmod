@@ -58,34 +58,27 @@ def validate(key, entry):
         alias(entry["toolchain"])
         if entry.get("dev_only"):
             raise ValueError("Expected a distinct toolchain role")
-    for field in ("deps", "dev_deps", "rename"):
-        if field in entry and not isinstance(entry[field], dict):
-            raise ValueError(f"Invalid {field}")
-    for field in ("deps", "dev_deps"):
-        for dep, spec in entry.get(field, {}).items():
-            alias(dep)
-            if not isinstance(spec, str) or not spec:
-                raise ValueError(f"{key}: expected exact registry versions")
-            identity, sep, _ = spec.partition("@")
-            if "/" in name and not sep:
-                raise ValueError(f"{key}: expected owner/package@version for {dep}")
-            if sep:
-                if "/" not in identity:
-                    raise ValueError(f"invalid package {identity}")
-                validate_key(spec)
-            elif not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", identity):
-                raise ValueError(f"{key}: expected exact registry versions")
+    if "dev_deps" in entry or "rename" in entry:
+        raise ValueError("unexpected public field")
+    if not isinstance(entry.get("deps", {}), dict):
+        raise ValueError("Invalid deps")  # noqa: TRY004 - malformed release record
+    for dep, spec in entry.get("deps", {}).items():
+        alias(dep)
+        if not isinstance(spec, str) or not spec:
+            raise ValueError(f"{key}: expected exact registry versions")
+        identity, sep, _ = spec.partition("@")
+        if "/" in name and not sep:
+            raise ValueError(f"{key}: expected owner/package@version for {dep}")
+        if sep:
+            if "/" in name and "/" not in identity:
+                raise ValueError(f"invalid package {identity}")
+            if validate_key(spec) == name:
+                raise ValueError("A package cannot depend on itself")
+        elif not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", identity):
+            raise ValueError(f"{key}: expected exact registry versions")
     names = set(entry.get("deps", {}))
-    renames = entry.get("rename", {})
-    if renames.keys() - names:
-        raise ValueError("Cannot rename undeclared dependency")
-    visible = {name.split("/")[1]} if "/" in name else set()
-    for dep in names:
-        local = renames.get(dep, dep)
-        alias(local)
-        if local in visible:
-            raise ValueError(f"Duplicate alias {local}")
-        visible.add(local)
+    if name.split("/")[-1] in names:
+        raise ValueError("Duplicate alias for the package itself")
     platform = entry.get("platform", [])
     if (
         not isinstance(platform, list)
@@ -117,7 +110,6 @@ def package(key, files):
     del entry["version"]
     if entry.keys() - {
         "deps",
-        "rename",
         "platform",
         "dev_only",
         "toolchain",
@@ -158,7 +150,7 @@ def verify_snapshots(index, snapshots):
                 raise ValueError(f"{key}: unexpected dependency {ref}")
 
             def content(record):
-                return {k: v for k, v in record.items() if k not in {"url", "dev_deps"}}
+                return {k: v for k, v in record.items() if k != "url"}
 
             if content(entry) != content(index[ref]):
                 raise ValueError(f"{key}: untrusted dependency {ref}")

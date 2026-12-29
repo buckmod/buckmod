@@ -1,6 +1,6 @@
 """Render the same graph for registry, source and mixed workspaces."""
 
-load("//internal:closure.bzl", "lookup", "metadata", "public_requests", "replay")
+load("//internal:closure.bzl", "lookup", "metadata", "replay")
 load("@root//:MODULE.bzl", "manifest")
 load("//internal:identity.bzl", "cell", "edges")
 load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch", "render", "sections")
@@ -60,17 +60,7 @@ def run(ctx, command, state, records, name = "", extra = {}):
     def source(owner, pin):
         return lookup(records, owner, pin)
 
-    if command == "requests":
-        requested = {}
-        result = _resolve(manifest, releases, source, requested)
-        public_requests(manifest, records, releases, requested)
-        missing = sorted([k for k in requested if k not in extra])
-        if not missing and type(result) == "string":
-            fail(result)
-        ctx.output.print_json(missing)
-        return
-
-    graph = _resolve(manifest, releases, source)
+    graph = _resolve(manifest, releases.release, source)
     if type(graph) == "string":
         fail(graph)
     if command in ["resolve", "check"]:

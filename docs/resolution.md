@@ -21,7 +21,7 @@ The left side names a cell in the declaring package. BUCK files use
 `owner/package` on the right, including requests made under different aliases.
 Conflicting versions of one identity fail. Two different owners can publish
 the same repository name. They occupy separate cells. The root keys
-`overrides` and `local_paths` by the complete identity. In this example
+`overrides` by the complete identity. In this example
 `checkout/MODULE.bzl` declares `module("fmt", ...)`.
 
 The lock records package identities in `[buckmod_packages]`. Generated cell
@@ -41,15 +41,13 @@ The toolchain role still selects the workspace alias such as `cxx_rules`.
 ## Root declaration
 
 ```python
-load("@buckmod//:defs.bzl", "module")
+load("@buckmod//:defs.bzl", "checkout", "module")
 
 manifest = module(
     name = "app",
-    deps = {"client": "1", "codec": "3.1", "server": "2"},
+    deps = {"client": "1", "wire": "codec@3.1", "server": "2"},
     dev_deps = {"test_runner": "1"},
-    overrides = {"codec": "3.1"},
-    local_paths = {"client": "libs/client"},
-    rename = {"codec": "wire"},
+    overrides = {"client": checkout("libs/client")},
 )
 ```
 
@@ -62,12 +60,11 @@ manifest = module(
 * A string in `overrides` selects one registry version for all callers. A [source override](#source-dependencies) replaces
   both the release and its metadata.
   The root takes responsibility for compatibility.
-* `local_paths` replaces the selected source with a project-relative
-  working tree. The same registry record still determines the dependencies.
-  Local content can change independently of the lock. A registry record
-  may omit the source fields when the root supplies a local path.
-* `rename` maps a direct dependency to its local alias.
-  The example declares `codec` and refers to its targets as `wire//...`.
+* `checkout("libs/client")` in `overrides` keeps the selected registry
+  record's dependency edges and reads the files from the named directory.
+  Use `local("libs/client")` to read the checkout's own lock as well.
+* The dictionary key is the local alias. The example imports `codec` as
+  `wire//...`. Only aliases in `deps` appear in the public dependency map.
 * `bootstrap` selects the infrastructure visible in the root. It defaults to
   `["buckmod", "prelude", "toolchains"]`.
 
@@ -76,8 +73,8 @@ A Git library's public lock record determines its direct dependencies and
 so that its `PACKAGE` can load the consuming toolchain. The consuming
 root owns the launcher, BXL aliases and selected compiler.
 
-A registry maps `owner/package@version` to an object with optional `deps`,
-`dev_deps` and `rename` in the same forms. Rule packages
+A registry maps `owner/package@version` to a release record. Its optional
+`deps` map binds aliases to exact package selectors. Rule packages
 can request infrastructure through `"platform": ["prelude", "toolchains"]`.
 Declare the names used in explicit loads and default attributes. A macro
 passing a label string to a rule also needs that name to be visible at the
@@ -88,7 +85,7 @@ A record marked `"dev_only": true` can only be a direct root development
 dependency. Both restrictions also apply to local paths.
 Records with `artifacts` supply toolchain inputs. The resolver rejects attempts
 to import them as source cells. The root owns `toolchains`,
-`overrides`, `local_paths` and `bootstrap`. Omit these fields from published
+`dev_deps`, `overrides` and `bootstrap`. Omit these fields from published
 module records.
 
 An HTTP record supplies `url` and `sha256`. The digest has 64 lowercase
@@ -157,13 +154,12 @@ platform imports and role. Only the root chooses development dependencies,
 toolchain registrations and overrides. Declare a development tool with
 `dev_only = True` and a compiler package with `toolchain_role = "cxx"`.
 
-To supply the same package as a namespaced dependency, key the source
-by its full identity. For example, `deps = {"acme/fmt": local("vendor/fmt")}`
-binds the alias `fmt` and satisfies requests for `acme/fmt` when the declared
-version matches. Use `rename = {"acme/fmt": "format"}` to change the alias.
-The same rule applies to Git and archive pins. A source keyed by `fmt`
-alone is a separate package. Loading two copies of a Starlark rule can
-create incompatible providers even when both copies have identical code.
+Use `package` on `git`, `archive` or `local` to bind the source to a
+specific identity. For example, `"format": local("vendor/fmt", package = "acme/fmt")`
+makes `format//:fmt` refer to `acme/fmt`. If you omit `package`, the alias
+is also the identity. A graph that loads the same Starlark rules under two
+identities can produce incompatible providers. Use the same qualified
+identity in every project, including consumers of the Git repository.
 
 The resolver compares complete source pins, including origin and archive
 prefix. Equal pins share a cell. Distinct pins for a name require an explicit
@@ -176,7 +172,7 @@ or `local` and records its fetch settings.
 A local path is relative to the workspace root. Both `local(...)` and
 `file:///` Git origins require a matching root pin or an override. This
 keeps a producer lock from selecting directories on the consumer's
-machine. Use `local_paths` to replace files while retaining a registry
+machine. Use `checkout(...)` in `overrides` to replace files while retaining a registry
 record's edges. For a source cell use `local(...)` to read its own edges.
 
 ## Selection
@@ -212,25 +208,18 @@ whose keys are exact identities.
 }
 ```
 
-To discover the records, run `./buck2 mod requests`. It prints a JSON array
-of exact keys. Supply the available entries in a JSON object and repeat
-`./buck2 mod requests --records records.json` until the client can add no
-more entries. Each round can expose further dependencies. A root override
-can select a different version for the local build. The public lock still
-needs the original releases so downstream consumers can resolve the library
-independently. Toolchain callbacks can request SDK records once the package
-graph is available.
+Run `buckmod sync` to import a verified catalog, or pass a project-relative
+file with `./buck2 mod resolve --records records.json`. Supply all required
+transitive releases and SDK records in that file. The resolver looks up
+exact keys during one evaluation. It checks the selected records against
+locks from the workspace and its dependencies. A conflict for a required
+key aborts resolution. An existing lock can still supply a withdrawn key.
 
-The query includes locked keys on the first lookup so the resolver can
-detect changed metadata. A removed catalog entry can still replay from the
-lock. The query never writes the lock. Finish with
-`./buck2 mod resolve --records records.json` to validate the complete graph
-and report any missing records.
-The path is project-relative. Include transitive records and complete SDK
-releases needed by the new graph. The resolver merges
-these inputs with locked and inherited records. Contradictory records for
-the same identity abort resolution. Releasing an unrelated package leaves
-the project lock unchanged. Removing the final use of a record prunes it.
+A library may override a dependency locally while consumers need its
+declared version. The public graph follows the original declarations.
+The workspace graph follows root policy and includes development tools
+and SDKs. Both projections use the same release lookup.
+Unrelated releases leave the project lock unchanged. Removing the final use of a record prunes it.
 Adding that dependency back may require another explicit import.
 
 The [HTTP import client](workspaces.md#select-a-registry) can prepare this

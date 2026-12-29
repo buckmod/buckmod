@@ -71,7 +71,7 @@ class CliTest(Workspace):
         (self.site / "latest.json").write_bytes(encode(pointer(digest(archive))))
         return path
 
-    def test_only_requested_records_reach_buck2(self):
+    def test_one_catalog_input_and_reachable_lock(self):
         self.index(
             {
                 "org/api@1": {"deps": {"leaf": "org/leaf@1"}},
@@ -92,16 +92,42 @@ class CliTest(Workspace):
             for line in (self.root / "received").read_text().splitlines()
             if line
         ]
-        self.assertEqual(batches[0], set())
-        self.assertEqual(batches[-1], {"org/api@1", "org/leaf@1"})
-        self.assertTrue(all("org/unused@1" not in batch for batch in batches))
+        self.assertEqual(batches, [{"org/api@1", "org/leaf@1", "org/unused@1"}])
+        self.assertNotIn("org/unused", self.lock.read_text())
+
+    def test_sync_keeps_concurrent_lock(self):
+        self.index({})
+        launcher = self.root / "buck2"
+        launcher.write_text(
+            '#!/bin/sh\ncase "$2" in\nresolve) echo candidate > .buckconfig.d/modules.lock;;\ncheck) echo concurrent > .buckconfig.d/modules.lock; exit 1;;\nesac\n'
+        )
+        launcher.chmod(0o755)
+        for previous in [None, "old"]:
+            if previous:
+                self.lock.write_text(previous)
+            self.cli("sync", error="mod check failed")
+            self.assertEqual(self.lock.read_text(), "concurrent\n")
+
+    def test_sync_snapshot(self):
+        digest = self.index({}).name.split(".")[0]
+        self.cli("sync")
+        self.assertEqual(
+            self.cli("sync", "--offline", "--snapshot", digest).strip(), digest
+        )
+        self.cli(
+            "sync", "--offline", "--snapshot", "0" * 64, error="missing or corrupt"
+        )
 
     def test_source_identity(self):
         (self.root / "lib").mkdir()
         local(self.root / "lib", "lib", version="1")
-        self.cli("add", "org/lib", "--path", "lib", "-y")
-        self.assertIn('"org/lib": local("lib")', self.manifest.read_text())
-        self.assertIn("lib=_bmr_org__lib", self.lock.read_text())
+        self.cli("add", "org/lib", "--as", "wire", "--path", "lib", "-y")
+        self.assertIn(
+            '"wire": local("lib", package = "org/lib")', self.manifest.read_text()
+        )
+        self.assertIn("wire=_bmr_org__lib", self.lock.read_text())
+        [row] = json.loads(self.cli("outdated", "--json"))
+        self.assertEqual((row["alias"], row["package"]), ("wire", "org/lib"))
         self.cli("remove", "org/lib", "-y")
         self.assertNotIn("org/lib", self.lock.read_text())
 
@@ -295,6 +321,22 @@ class CliTest(Workspace):
         self.cli("add", "lib", "--path", "lib", "--yes", error="mod check failed")
         self.assertEqual(previous, self.lock.read_bytes())
         self.assertEqual(text, self.manifest.read_bytes())
+
+    def test_sync_interrupted_before_check(self):
+        self.index({})
+        stub = self.root / "buck2"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'test "$2" = resolve || exit 1\n'
+            "echo candidate > .buckconfig.d/modules.lock\n"
+            'kill -TERM "$PPID"\n'
+        )
+        stub.chmod(0o755)
+        self.cli("sync", error="interrupted")
+        self.assertFalse(self.lock.exists())
+        self.lock.write_text("original")
+        self.cli("sync", error="interrupted")
+        self.assertEqual(self.lock.read_text(), "original")
 
     def test_bad_archive(self):
         path = self.index({"org/test@1": {}})

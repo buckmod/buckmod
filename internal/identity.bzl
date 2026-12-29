@@ -13,6 +13,8 @@ def selection(alias, value):
     if type(value) == "string" and "@" in value:
         name, _, version = value.partition("@")
         return (name, version)
+    if type(value) == "dict" and "package" in value:
+        return (value["package"], {k: v for k, v in value.items() if k != "package"})
     return (alias, value)
 
 def edges(deps):

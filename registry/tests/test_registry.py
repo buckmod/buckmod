@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 
 from registry.protocol import ROOT, load, snapshot_key
 from registry.publish import checkout, publish
-from tools.bootstrap import bootstrap
 
 DATA = Path(os.environ.get("BUCKMOD_DATA", ROOT / "registry/tests/fixtures")).resolve()
 EXAMPLES = ROOT / "examples/registry"
@@ -24,6 +23,21 @@ VERSIONS = {
     name: spec.split("@")[1] for name, spec in load(EXAMPLES / "versions.json").items()
 }
 STARTER = {name: f"{name}@{version}" for name, version in VERSIONS.items()}
+
+
+def sync(project, registry, snapshot=None):
+    cmd = [
+        os.environ.get("BUCKMOD_CLI", ROOT / "cli/target/debug/buckmod"),
+        "sync",
+        "--registry",
+        registry,
+    ]
+    if snapshot:
+        cmd.extend(["--snapshot", snapshot])
+    with tempfile.TemporaryDirectory() as cache:
+        return subprocess.check_output(
+            cmd, cwd=project, text=True, env={**os.environ, "BUCKMOD_CACHE": cache}
+        ).strip()
 
 
 class Workspace(unittest.TestCase):
@@ -74,7 +88,7 @@ class Workspace(unittest.TestCase):
             )
 
     def install(self, cfg, release):
-        bootstrap(cfg.parent, self.origin, release["sha256"])
+        sync(cfg.parent, self.origin, release["sha256"])
         self.assertFalse((cfg / "registry").exists())
 
     def publish(self, root=DATA):
@@ -231,8 +245,7 @@ class Registry(Workspace):
         record("app", deps={"left": "1", "right": "1"})
         record(
             "extra",
-            deps={"base": "2"},
-            rename={"base": "tests"},
+            deps={"tests": "base@2"},
         )
         original = self.publish(alt)
         for name, kwargs, message in [
@@ -240,7 +253,7 @@ class Registry(Workspace):
             ("a+b", {}, "Invalid"),
             ("invalid", {"dev_only": "yes"}, "boolean"),
             ("invalid", {"toolchain": "cxx", "dev_only": True}, "toolchain role"),
-            ("invalid", {"rename": {"missing": "a"}}, "undeclared"),
+            ("invalid", {"rename": {"missing": "a"}}, "unexpected"),
             ("invalid", {"platform": ["registry"]}, "bootstrap cell"),
             (
                 "invalid",
@@ -278,7 +291,7 @@ class Registry(Workspace):
             ("toolchain", {"toolchain": "cxx"}),
             ("platform", {"platform": ["prelude"]}),
             ("dev_only", {"dev_only": True}),
-            ("rename", {"rename": {}}),
+            ("deps", {"deps": {}}),
         ]:
             path.write_text(json.dumps(record | change))
             with self.assertRaisesRegex(ValueError, "lib@1: published field " + field):
@@ -387,10 +400,6 @@ class Registry(Workspace):
                 os.getenv("BUCKMOD_TEST_GCC"),
                 "GCC needs the host toolchain registration",
             )
-            shutil.copyfile(
-                self.sources / "rules_cpp_toolchain/clangup.bzl",
-                self.project / "buck/clangup.bzl",
-            )
             shutil.copyfile(EXAMPLES / "clangup.bzl", self.project / "MODULE.bzl")
         configs = self.project / ".buckconfig.d"
         configs.mkdir()
@@ -407,10 +416,13 @@ class Registry(Workspace):
         requests.clear()
         self.buck("bxl", "compdb", "--", "--help")
         # BXL loads the selected function and its provider definitions to render help.
-        self.assertCountEqual(requests, [
-            urlsplit(index[STARTER[name]]["url"]).path
-            for name in ("cpp_devtools", "rules_cppm")
-        ])
+        self.assertCountEqual(
+            requests,
+            [
+                urlsplit(index[STARTER[name]]["url"]).path
+                for name in ("cpp_devtools", "rules_cppm")
+            ],
+        )
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path

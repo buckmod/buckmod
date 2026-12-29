@@ -17,6 +17,7 @@ pub enum Pin {
         value: Range<usize>,
     },
     Source {
+        package: String,
         kind: &'static str,
         value: String,
         field: Range<usize>,
@@ -73,8 +74,10 @@ fn pin(name: &str, expr: &AstExpr, helpers: &BTreeMap<String, String>) -> Option
         _ => return None,
     };
     let mut field = None;
+    let mut package = name;
     for arg in &args.args {
         match &arg.node {
+            Argument::Named(n, v) if n.node.as_str() == "package" => package = literal(v)?,
             Argument::Named(n, v)
                 if matches!(
                     (kind, n.node.as_str()),
@@ -92,6 +95,7 @@ fn pin(name: &str, expr: &AstExpr, helpers: &BTreeMap<String, String>) -> Option
     }
     let field = field?;
     Some(Pin::Source {
+        package: package.into(),
         kind,
         value: literal(field)?.into(),
         field: range(field.span),
@@ -202,7 +206,7 @@ impl<'a> Manifest<'a> {
         let mut hits = self
             .entries
             .iter()
-            .filter(|(_, e)| matches!(&e.pin, Pin::Registry{package,..} if package==key));
+            .filter(|(_, e)| matches!(&e.pin, Pin::Registry{package,..}|Pin::Source{package,..} if package==key));
         let (alias, entry) = hits
             .next()
             .with_context(|| format!("unknown direct dependency {key}"))?;

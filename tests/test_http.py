@@ -154,9 +154,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             self.kill()
             self.root = consumer
         library = self.archive("lib", files)
-        index = base | {
-            "lib@1": dict(library, platform=["toolchains"], dev_deps={"devtools": "1"})
-        }
+        index = base | {"lib@1": dict(library, platform=["toolchains"])}
         config = self.config(index) + "[expected]\ncompiler = consumer\n"
         (self.root / ".buckconfig").write_text(config)
         (self.root / "toolchains").mkdir()
@@ -236,9 +234,7 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             },
         )
         index = {
-            "library@1": dict(
-                library, deps={"adapter": "1"}, rename={"adapter": "hook"}
-            ),
+            "library@1": dict(library, deps={"hook": "adapter@1"}),
             "adapter@1": adapter,
             "other@1": other,
         }

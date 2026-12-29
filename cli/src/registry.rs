@@ -127,7 +127,7 @@ fn save(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn fetch(base: &str, offline: bool) -> Result<Records> {
+fn fetch(base: &str, offline: bool, pinned: Option<&str>) -> Result<Index> {
     let base = base.trim_end_matches('/');
     let uri: ureq::http::Uri = base.parse()?;
     let host = uri.host().context("registry URL needs a hostname")?;
@@ -161,16 +161,23 @@ fn fetch(base: &str, offline: bool) -> Result<Records> {
             .limit(limit)
             .read_to_vec()?)
     };
-    let tip = if offline {
-        fs::read(&pointer).context("no cached registry pointer")?
+    let mut refresh = None;
+    let sha256 = if let Some(digest) = pinned {
+        digest.to_owned()
     } else {
-        get("latest.json", 4096)?
+        let tip = if offline {
+            fs::read(&pointer).context("no cached registry pointer")?
+        } else {
+            get("latest.json", 4096)?
+        };
+        let Pointer { schema, sha256 } = serde_json::from_slice(&tip)?;
+        ensure!(schema == "buckmod.registry/v1", "invalid registry pointer");
+        if !offline {
+            refresh = Some(tip);
+        }
+        sha256
     };
-    let Pointer { schema, sha256 } = serde_json::from_slice(&tip)?;
-    ensure!(
-        schema == "buckmod.registry/v1" && valid_digest(&sha256, 64),
-        "invalid registry pointer"
-    );
+    ensure!(valid_digest(&sha256, 64), "invalid snapshot digest");
     let file = dir.join(format!("{sha256}.tar.gz"));
     let cached = fs::read(&file)
         .ok()
@@ -185,10 +192,13 @@ fn fetch(base: &str, offline: bool) -> Result<Records> {
         save(&file, &bytes)?;
         index
     };
-    if !offline {
+    if let Some(tip) = refresh {
         save(&pointer, &tip)?;
     }
-    Ok(index)
+    Ok(Index {
+        records: index,
+        digest: sha256,
+    })
 }
 
 pub fn valid_digest(text: &str, len: usize) -> bool {
@@ -212,12 +222,11 @@ fn stable(s: &str) -> Option<Version> {
 
 pub struct Index {
     pub records: Records,
+    pub digest: String,
 }
 impl Index {
-    pub fn load(url: &str, offline: bool) -> Result<Self> {
-        Ok(Self {
-            records: fetch(url, offline).with_context(|| format!("reading registry {url}"))?,
-        })
+    pub fn load(url: &str, offline: bool, snapshot: Option<&str>) -> Result<Self> {
+        fetch(url, offline, snapshot).with_context(|| format!("reading registry {url}"))
     }
     pub fn versions(&self, package: &str) -> Vec<&str> {
         let prefix = format!("{package}@");

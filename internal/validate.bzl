@@ -14,21 +14,35 @@ def _allowed(s, alphabet):
 def _token(s, extra = ""):
     return type(s) == "string" and s and s[0] in _ALNUM + "_" and _allowed(s, _ALNUM + "._-" + extra)
 
+def _alias(name):
+    return _token(name) and name not in _RESERVED and not name.startswith("_bmr_")
+
+def _package(name):
+    return qualified(name) or _alias(name)
+
 def check_deps(deps, sources = False, identities = False):
     if type(deps) != "dict":
         return "Expected a dependency dictionary"
     for name, version in deps.items():
         source = sources and type(version) == "dict"
-        if not ((identities or source) and qualified(name)) and (not _token(name) or name in _RESERVED or name.startswith("_bmr_")):
+        if not (_package(name) if identities else _alias(name)):
             return "Invalid or reserved cell name: " + repr(name)
         if source:
+            if not identities:
+                package, version = selection(name, version)
+                if not _package(package):
+                    return "Invalid or reserved cell name: " + repr(package)
+            elif "checkout" in version:
+                if len(version) != 1:
+                    return "Choose one override"
+                continue
             error = check_source(version)
             if error:
                 return name + ": " + error
             continue
         if not identities and type(version) == "string" and "@" in version:
             package, version = selection(name, version)
-            if not qualified(package):
+            if not _package(package):
                 return "Expected owner/package@version for " + name
         if not _token(version, "+"):
             return "Expected an exact version for {}. Got {}".format(name, repr(version))
@@ -54,18 +68,15 @@ def check_root(m):
             return error
         if tc.name in registrations:
             return "Duplicate toolchain registration: " + tc.name
-        if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and tc.name not in m.sources):
+        if tc.name in m.deps or tc.name in m.dev_deps or (tc.name in m.overrides and type(m.overrides[tc.name]) == "string"):
             return "Select the toolchain only in toolchains: " + tc.name
+        if type(tc.version) == "dict" and "checkout" in tc.version:
+            return "Use checkout only in overrides"
         registrations[tc.name] = True
-    if type(m.local_paths) != "dict":
-        return "local_paths must be a dictionary"
-    error = check_deps({k: "1" for k in m.local_paths}, identities = True)
-    if error:
-        return error
-    local = dict(m.local_paths)
+    local = dict(m.checkouts)
     for name, source in m.sources.items():
         if name in local:
-            return "Conflicting source and local_paths for " + name
+            return "Conflicting source and checkout for " + name
         if "path" in source:
             local[name] = source["path"]
     return check_paths(local)
@@ -131,17 +142,13 @@ def check_entry(entry, local, source_deps = False):
     for field in entry:
         if field in ["toolchains", "overrides", "local_paths", "bootstrap"]:
             return "Root-only field in registry record: " + field
-        if field not in ["toolchain", "dev_only", "git", "commit", "url", "sha256", "strip_prefix", "deps", "dev_deps", "rename", "platform"]:
+        if field not in ["toolchain", "dev_only", "git", "commit", "url", "sha256", "strip_prefix", "deps", "platform"]:
             return "Unknown registry field: " + field
-    if "toolchain" in entry and (not _token(entry["toolchain"]) or entry.get("dev_only")):
+    if "toolchain" in entry and (not _alias(entry["toolchain"]) or entry.get("dev_only")):
         return "Expected a toolchain role distinct from dev_only"
     if type(entry.get("dev_only", False)) != "bool":
         return "Expected a boolean dev_only flag"
-    for field in ["deps", "dev_deps"]:
-        error = check_deps(entry.get(field, {}), sources = source_deps)
-        if error:
-            return error
-    return _remote(entry, local)
+    return check_deps(entry.get("deps", {}), sources = source_deps) or _remote(entry, local)
 
 def _remote(entry, local):
     git = "git" in entry or "commit" in entry
@@ -156,26 +163,22 @@ def _remote(entry, local):
         return "Expected an archive or Git source"
     return None
 
-def bind_imports(owner, deps, rename, platform):
+def bind_imports(owner, deps, platform):
     """Build the local alias table from direct dependencies and platform cells."""
-    if type(rename) != "dict" or type(platform) != "list":
-        return "Expected a rename dictionary and a platform list"
-    for name in rename:
-        if name not in deps:
-            return "Cannot rename undeclared dependency: " + name
+    if type(platform) != "list":
+        return "Expected a platform list"
     aliases = {}
     if "/" in owner:
         # A published cell can refer to itself using its source repository name.
         own = owner.split("/")[-1]
         if own not in _RESERVED and not own.startswith("_bmr_"):
             aliases[own] = owner
-    for name in sorted(deps):
-        local = rename.get(name, name.split("/")[-1])
+    for local in sorted(deps):
         if not _token(local) or local in _RESERVED or local == owner or local.startswith("_bmr_"):
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:
             return "Duplicate dependency alias: " + local
-        aliases[local] = selection(name, deps[name])[0]
+        aliases[local] = selection(local, deps[local])[0]
     allowed = ["prelude", "toolchains"]
     if owner == "root":
         allowed.append("buckmod")
