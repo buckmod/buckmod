@@ -108,8 +108,9 @@ toolchains = prelude,root
 execution_platforms = prelude//platforms:default
 ```
 
-The lock check needs a Buck2 execution platform. Keep the project's
-existing registration if it already has one.
+The example registers a local execution platform for builds. Buckmod
+reads the lock directly, so verification can run before the project has
+an execution platform or a root package.
 
 Keep the resolver and Prelude mappings in the project. Buckmod generates
 the root and package mappings. With [registered toolchains](docs/toolchains.md)
@@ -119,8 +120,8 @@ row access only to itself.
 
 Create `MODULE.bzl` at the project root. For a local library, use
 `deps = {"calc": local("libs/calc")}` and declare `manifest = module("calc")`
-in `libs/calc/MODULE.bzl`. Both files load their constructors from
-`@buckmod//:defs.bzl`. For a remote checkout, replace the local value
+in `libs/calc/MODULE.bzl`. Run `./buck2 mod resolve` in the library's
+workspace to generate its public record. For a remote checkout, replace the local value
 with a pinned source. Labels such as `calc//math:math` stay the same.
 
 ```python
@@ -170,8 +171,7 @@ one batch and replaces the lock only after resolution succeeds.
 ./buck2 targets calc//...
 ```
 
-Commit the declaration, configuration, root `BUCK`, any root `PACKAGE` and
-`.buckconfig.d/modules.lock` together.
+Commit the declaration, configuration and `.buckconfig.d/modules.lock` together.
 
 ## Workspace commands
 

@@ -145,13 +145,11 @@ cd ../demo
 ./buck2 run //app:app -m release
 ```
 
-Keep the bootstrap pins, root [BUCK](https://github.com/buckmod/buck2-cpp-starter/blob/main/BUCK) and lock with
-the project. The root package lets Buckmod track the lock as a source
-file. A fresh checkout can build directly from the lock. Run `./buck2 mod check`
-in CI to catch stale settings. The execution platform may load rule cells
-through the root `PACKAGE` during verification. After changing the
-manifest or bootstrap pins, replace the entire lock using the commands
-above. Use a shared base URL for projects checked out on other machines.
+Commit the bootstrap pins and lock. A fresh checkout can build directly
+from the lock. Run `./buck2 mod check` in CI to catch stale settings.
+Buckmod reads the lock as a tracked file before loading build targets.
+After changing the manifest or bootstrap pins, regenerate the lock
+with the commands above. Use a shared base URL for other machines.
 
 On Linux x86-64, copy [the clangup declaration](../examples/registry/clangup.bzl)
 over `../demo/MODULE.bzl`, keep the example `versions.json` and resolve again to use a pinned Clang

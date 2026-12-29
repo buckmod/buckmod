@@ -269,7 +269,7 @@ when an action first needs them.
 
 | Input | Standalone workspace | Same tree used as a dependency |
 | --- | --- | --- |
-| `MODULE.bzl`, lock and overrides | Root BXL resolves and checks them | The source manifest or registry record supplies public edges |
+| `MODULE.bzl`, lock and overrides | Root BXL resolves and checks them | The producer lock or registry record supplies public edges |
 | `buckmod`, `registry` | Resolver and optional index | No platform import or ordinary alias |
 | Prelude and `toolchains` | Root configuration and registered tools | Explicit platform bindings to the consumer's cells |
 | `rules_cpp_toolchain` | One registration for the C++ role | Uses the consumer's toolchain labels |
