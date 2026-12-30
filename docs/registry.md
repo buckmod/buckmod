@@ -209,8 +209,8 @@ buckmod -C ../demo sync --registry http://127.0.0.1:8137
 
 Use `--base-url` for a shared endpoint. Its value determines the URLs for
 Git archives in the index. The [publisher](../registry/publish.py) uses the
-public lock record to check package identities, aliases, dependency
-roles and cycles. It emits package archives, the snapshot and the version
+public lock record to check package identities, aliases, platform imports,
+exact dependencies and cycles. It emits package archives, the snapshot and the version
 history, then replaces `latest.json`. Configure the server to revalidate
 the pointer and retain immutable objects for locked projects.
 
@@ -248,6 +248,11 @@ BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s registry/tests -p test_sdk.py
 
 Check out `buck2-cpp-starter`, `rules_cpp_toolchain` and `cpp_devtools` together.
 Use `BUCKMOD_SOURCES` to override the parent of these Git checkouts.
+Both the CLI and Worker workflows test the Starter commit recorded in
+[`starter.rev`](../registry/tests/fixtures/starter.rev). When changing the
+workspace API, update this revision and the corresponding package commits
+in the fixture metadata together. Set `STARTER_TEST_REF` in GitHub Actions
+to try a candidate template.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The CLI tests exercise invalid pointers
 and archives through the Rust client. The static tests run `buckmod sync`

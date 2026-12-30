@@ -441,7 +441,9 @@ class Registry(Workspace):
                 "bxl", "explain", "-m", "release", "--", "--target", "root//app:app"
             )
         )
-        self.assertEqual(release["settings"]["compilation_mode"], "opt")
+        self.assertEqual(release["settings"]["optimization"], "speed")
+        self.assertEqual(release["settings"]["debug_info"], "none")
+        self.assertEqual(release["settings"]["assertions"], "off")
         self.assertEqual(release["runtime"]["compiler"], "clang")
         self.assertEqual(requests, [])
         self.buck("bxl", "syntax", "--", "--help")

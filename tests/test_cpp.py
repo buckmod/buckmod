@@ -78,6 +78,15 @@ class CppWorkspace(Workspace):
                 {f"{path}/{k}": v for k, v in tree(self.example / path).items()}
             )
         if name == "calc" and "mtest" in dev_deps:
+            files["buck/toolchains/config/TOOLCHAINS"] += (
+                '\nconstraint(name="unit_tests", values=["off","on"], default="off", visibility=["PUBLIC"])\n'
+            )
+            files["PACKAGE"] = files["PACKAGE"].replace(
+                "cpp_config(",
+                'cpp_config(aliases={"debug":["debug","toolchains//config:unit_tests[on]"],'
+                '"release":["release","toolchains//config:unit_tests[off]"],'
+                '"unit_tests":["toolchains//config:unit_tests[on]"]}, ',
+            )
             fixture = ROOT / "tests/fixtures/inline"
             files.update({"math/" + k: v for k, v in tree(fixture).items()})
             files["math/test.cc"] = (self.example / "app/main.cc").read_text()
@@ -86,6 +95,15 @@ class CppWorkspace(Workspace):
                 "//math:math", "calc//math:math"
             )
         if release:
+            files.update(
+                {
+                    "buck/" + k: v
+                    for k, v in tree(self.example / "examples/clangup/buck").items()
+                }
+            )
+            files["buck/rules.bzl"] = files["buck/rules.bzl"].replace(
+                '":system.bzl"', '":clangup.bzl"'
+            )
             files["buck/pins.json"] = Path(
                 os.environ["BUCKMOD_CLANG_INDEX"]
             ).read_text()
@@ -158,6 +176,15 @@ class CppWorkspace(Workspace):
         self.run_mod("check")
 
         if path := os.getenv("BUCKMOD_TEST_RELEASES"):
+            shutil.copytree(
+                self.example / "examples/clangup/buck",
+                self.root / "buck",
+                dirs_exist_ok=True,
+            )
+            bindings = self.root / "buck/rules.bzl"
+            bindings.write_text(
+                bindings.read_text().replace('":system.bzl"', '":clangup.bzl"')
+            )
             shutil.copyfile(path, self.root / "buck/pins.json")
             before = (cfg / "modules.lock").read_bytes()
             (self.root / "buck/sdk.bzl").write_text(
@@ -220,7 +247,19 @@ class CppWorkspace(Workspace):
                     "multiply opposite signs",
                     self.buck("run", "//math:unit", "--", "--list"),
                 )
-                self.buck("test", "//math:integration", "-m", "release")
+                self.buck(
+                    "test", "//math:integration", "-m", "release", "-m", "symbols"
+                )
+                self.buck(
+                    "test",
+                    "//math:unit",
+                    "-m",
+                    "release",
+                    "-m",
+                    "no_lto",
+                    "-m",
+                    "unit_tests",
+                )
             else:
                 self.buck("build", "//math:math")
         finally:

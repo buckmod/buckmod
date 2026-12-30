@@ -159,7 +159,10 @@ cd ../demo
 Run `./buck2 mod check` in CI before any lock generation so stale
 settings fail the check. Use the same configuration overrides as the build.
 
-The starter uses an installed compiler by default. To select GCC, set the
+The [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
+explains how to override individual settings. Add `-m symbols`
+after `-m release` to debug an optimized application. The starter uses
+an installed compiler by default. To select GCC, set the
 following in `.buckconfig.local`.
 
 ```ini
@@ -171,11 +174,20 @@ compiler = gcc
 
 The root project chooses [SDK profiles](toolchains.md#use-direct-sources).
 For a Linux x86-64 host, start in the Buckmod checkout with sibling
-`rules_cpp_toolchain` and `demo` checkouts. Generate the pins, review them
-and commit them with the selected profiles.
+`buck2-cpp-starter` and `demo` directories. In `demo`, install the
+[optional adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup) from the matching starter revision.
 
 ```sh
-python3 ../rules_cpp_toolchain/tools/clangup_index.py \
+cp -R ../buck2-cpp-starter/examples/clangup/buck/. ../demo/buck/
+```
+
+Change the `compiler_inputs` load in `../demo/buck/rules.bzl` to
+`load(":clangup.bzl", "compiler_inputs")`. From the Buckmod checkout,
+generate the pins and install the example profiles. Review and commit
+the adapter, bindings and SDK files together.
+
+```sh
+python3 ../buck2-cpp-starter/examples/clangup/clangup_index.py \
   clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1 > ../demo/buck/pins.json
 cp examples/registry/linux-sdk.bzl ../demo/buck/sdk.bzl
 cd ../demo
@@ -210,8 +222,8 @@ host_sdk = host
 ```
 
 Use `-m custom` to request a source build explicitly. On the default GNU
-profile `-m msan` selects an instrumented runtime built from the locked
-sources and the prebuilt compiler runtime. Source builds require CMake
+profile `-m msan` selects an instrumented runtime built from the pinned
+source archive and the prebuilt compiler runtime. Source builds require CMake
 and Ninja. See the chosen profile with
 `./buck2 bxl explain -m arm -- --target root//app:app`.
 

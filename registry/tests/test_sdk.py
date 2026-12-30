@@ -15,6 +15,15 @@ class SDK(test_registry.Workspace):
         self.serve()
         self.project = self.work / "demo"
         self.copy_project(self.project)
+        shutil.copytree(
+            self.starter / "examples/clangup/buck",
+            self.project / "buck",
+            dirs_exist_ok=True,
+        )
+        bindings = self.project / "buck/rules.bzl"
+        bindings.write_text(
+            bindings.read_text().replace('":system.bzl"', '":clangup.bzl"')
+        )
         shutil.copyfile(
             test_registry.EXAMPLES / "linux-sdk.bzl", self.project / "buck/sdk.bzl"
         )
@@ -26,9 +35,7 @@ class SDK(test_registry.Workspace):
         self.cfg = self.project / ".buckconfig.d"
         self.cfg.mkdir()
         test_registry.sync(self.project, self.origin, self.publish()["sha256"])
-        (self.project / ".buckconfig.local").write_text(
-            "[cxx]\nhost_sdk = host\n"
-        )
+        (self.project / ".buckconfig.local").write_text("[cxx]\nhost_sdk = host\n")
 
     def resolve(self):
         self.buck("mod", "resolve")

@@ -6,12 +6,12 @@ def math_library():
     flags = []
     tests = []
     if get_cell_name() == get_root_cell_name():
-        debug = "toolchains//config:compilation_mode[debug]"
+        enabled = "toolchains//config:unit_tests[on]"
         runtime = ["mtest//:mtest", "mtest//:macros"]
         section = '-DMTEST_SECTION="math_tests"'
-        deps = select({debug: runtime, "DEFAULT": []})
-        flags = select({debug: ["-DENABLE_TEST=1", section], "DEFAULT": []})
-        tests = [":integration"] + select({debug: [":unit"], "DEFAULT": []})
+        deps = select({enabled: runtime, "DEFAULT": []})
+        flags = select({enabled: ["-DENABLE_TEST=1", section], "DEFAULT": []})
+        tests = [":integration"] + select({enabled: [":unit"], "DEFAULT": []})
 
         # Only the test runner forces extraction of registration-only objects.
         native.prebuilt_cxx_library(
@@ -20,7 +20,7 @@ def math_library():
             static_pic_lib = ":math[static-pic]",
             preferred_linkage = "static",
             link_whole = True,
-            target_compatible_with = [debug],
+            target_compatible_with = [enabled],
         )
         native.cxx_test(
             name = "unit",
@@ -28,7 +28,7 @@ def math_library():
             deps = [":archive"] + runtime,
             compiler_flags = [section],
             linker_flags = select({"prelude//os:macos": [], "DEFAULT": ["-Wl,-z,nostart-stop-gc"]}),
-            target_compatible_with = [debug],
+            target_compatible_with = [enabled],
         )
         native.cxx_module_binary(name = "consumer", srcs = ["test.cc"], deps = [":math"])
         native.sh_test(name = "integration", test = ":consumer")

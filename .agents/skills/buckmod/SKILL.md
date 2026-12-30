@@ -77,8 +77,10 @@ visible aliases. A label accepted by the CLI may still be invisible in a
 BUCK file. Check that cell's direct `deps` keys and
 `platform` imports. Keep the selected toolchain and `dev_deps` at the root.
 Guard test-only labels in shared Starlark code before declaring rules.
-Top-level loads resolve before those guards. Libraries using the C++ starter
-need `platform = ["prelude", "toolchains"]` for `PACKAGE` and Prelude.
+Top-level loads resolve before those guards. The resolver defaults
+`platform` to `["prelude", "toolchains"]`. The C++ starter relies on
+this default. If a library overrides `platform`, verify that the list
+still includes the cells used by its `PACKAGE` and build rules.
 Check a real importer in a second workspace. A valid lock can still omit
 a cell used only when Buck2 loads a package.
 
@@ -95,8 +97,10 @@ Key `deps` and `dev_deps` by local alias. Keep identity explicit with
 Use `overrides = {"acme/codec": checkout("libs/codec")}` to keep the
 published edges while editing files.
 
-The root selects SDKs in `buck/sdk.bzl` and stores exact release records in
-`buck/pins.json`. A build reads those files directly. Check the [toolchain
+The starter defaults to an installed compiler. For the optional clangup
+adapter, check the `compiler_inputs` load in `buck/rules.bzl`, the target
+profiles in `buck/sdk.bzl` and release records in `buck/pins.json`.
+These files are direct build inputs. Check the [toolchain
 guide](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md).
 Run `./buck2 mod resolve` in
 each producer and check its lock before tagging. The bundled resolver reads
@@ -166,14 +170,19 @@ Build the client with `cargo build --locked --manifest-path cli/Cargo.toml` befo
 in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds
 with its own configuration and skips the library's development dependencies.
 
-The starter passes explicit choices to `cxx_rules` from `buck/rules.bzl`.
-The root configures modifier aliases in `buck/config.bzl` and registers
-tools through `buck/toolchains/TOOLCHAINS` and `config/TOOLCHAINS` in that
-cell. SDK profiles are plain data in `buck/sdk.bzl`. The root loads pins
-and the SDK adapter when registering the toolchains. Check that a library's
-`PACKAGE` loads only its own files and Prelude. A guard inside a function
-runs after imports. Verify `targets <alias>//...` and build a consumer using
-its own Prelude toolchains for both Git and Registry sources.
+Follow the C++ [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
+when reviewing the root's modifier aliases in `buck/config.bzl`.
+Use `buck/rules.bzl` to share settings between the constraint declarations
+and `clang_toolchain` or `gcc_toolchain`. The starter opts into
+`project_settings` and `project_options` and registers matching module
+tools and supporting tools in the root's `toolchains` cell. Runtime
+suppliers belong to the project. Inspect the configured compiler with
+`./buck2 bxl explain -- --target root//app:app`.
+
+Check that a library's `PACKAGE` loads only its own files and Prelude.
+A guard inside a function runs after imports. Verify `targets <alias>//...`
+and build a consumer using its own Prelude toolchains for both Git and
+Registry sources.
 
 For publication, register the GitHub owner once
 in `namespaces.json`. Use the [OIDC release workflow](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#publish-from-github)
