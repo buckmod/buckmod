@@ -34,7 +34,7 @@ module(
 
 Publish dependencies first. The [release client](../registry/release.py)
 reads the public record from the tagged `.buckconfig.d/modules.lock`.
-Import missing records with `buckmod sync` or resolve from the locked records with
+Import missing records with `./buckmod sync` or resolve from the locked records with
 `./buck2 mod resolve`. Commit the lock before tagging and run
 `./buck2 mod check` on that commit in CI. The Worker streams the archive, verifies
 the package name, version and declared metadata, and checks each reachable
@@ -199,12 +199,14 @@ python3 -m registry.publish ../catalog --sources .. --output dist
 python3 -m http.server 8137 --bind 127.0.0.1 --directory dist
 ```
 
-For an existing workspace whose resolver supports namespaced dependencies,
-select versions available in this catalog and import their records.
+Select versions from this catalog in the consumer's `MODULE.bzl`.
+In a second terminal, start in the Buckmod checkout and switch to the
+consumer workspace to import records with the [project CLI](cli.md#install-the-cli).
 
 ```sh
-buckmod -C ../demo sync --registry http://127.0.0.1:8137
-(cd ../demo && ./buck2 run //app:app)
+cd ../demo
+./buckmod sync --registry http://127.0.0.1:8137
+./buck2 run //app:app
 ```
 
 Use `--base-url` for a shared endpoint. Its value determines the URLs for
@@ -255,9 +257,9 @@ in the fixture metadata together. Set `STARTER_TEST_REF` in GitHub Actions
 to try a candidate template.
 The Git tests build a standalone starter and import its public `math`
 target from a second workspace. The CLI tests exercise invalid pointers
-and archives through the Rust client. The static tests run `buckmod sync`
-against a loopback server, record archive requests and repeat queries
-with the server stopped.
+and archives through the Rust client. The static tests run the CLI against a
+loopback server, record archive requests and repeat queries with the
+server stopped.
 
 The GCC option tests a compiler switch with the existing lock.
 The SDK option runs a native x86-64 generator for an ARM64 target and

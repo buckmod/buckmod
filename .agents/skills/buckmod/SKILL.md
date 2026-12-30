@@ -7,7 +7,7 @@ description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependenci
 
 For a new C++ project follow [bootstrap](#bootstrap-or-publish). In an
 existing checkout inspect `.buckconfig`, `MODULE.bzl` and
-`.buckconfig.d/modules.lock`. The launcher selects the client and its bundled resolver.
+`.buckconfig.d/modules.lock`. `./buck2` selects the build client and its bundled resolver.
 Keep `buckmod = .buckmod/buckmod` in `[cells]`, `buckmod = bundled` in
 `[external_cells]` and `buckmod = root` in `[cell_mappings]`. Verify
 `./buck2 mod --help` before resolving the first lock. Edit the resolver
@@ -36,12 +36,12 @@ configured compiler and runtime.
 
 For literal `deps` and `dev_deps`, use the optional
 [dependency editor](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#install-the-cli).
-Prefer the project's `./buckmod` if present. Otherwise check `buckmod --version`
-on `PATH`. Each [CLI release](https://github.com/buckmod/buckmod/releases)
-provides a `buckmod` DotSlash launcher and standalone archives. Keep the
-CLI pin independent of the project's `./buck2` resolver.
-Inspect `buckmod outdated --json`. Preview `buckmod add OWNER/NAME@VERSION`,
-`buckmod remove ALIAS` or `buckmod update ALIAS` with `--dry-run`.
+Run `./buckmod --version` from the project root. The starter includes
+the launcher. For other projects, use the executable `buckmod` asset
+from a [CLI release](https://github.com/buckmod/buckmod/releases).
+Keep this pin independent of the project's `./buck2` resolver.
+Inspect `./buckmod outdated --json`. Preview `./buckmod add OWNER/NAME@VERSION`,
+`./buckmod remove ALIAS` or `./buckmod update ALIAS` with `--dry-run`.
 Use `--dev` on add to put the dependency in `dev_deps`.
 Use `deps` when downstream projects need the package. Use `--registry URL` for
 a private catalog. Use explicit `owner/package@version` selectors for
@@ -49,13 +49,13 @@ namespaced dependencies, including siblings from the same owner. For direct sour
 put the qualified identity in `package` and keep the alias as the key.
 The Rust CLI defaults to the final path component. Use `--as` to change it.
 Expect Git dependencies to appear as `pinned`. Supply a full commit to
-`buckmod update ALIAS --rev COMMIT`. Bulk updates consider literal
+`./buckmod update ALIAS --rev COMMIT`. Bulk updates consider literal
 registry versions only. Confirm interactively or use `--yes` for an authorized scripted edit.
 The client resolves and verifies accepted edits. Check the resulting
 manifest and lock diff together.
 
 Edit computed pins and overrides at their
-definitions, then regenerate the lock. Use `buckmod sync` to supply missing
+definitions, then regenerate the lock. Use `./buckmod sync` to supply missing
 registry records. Commit the manifest and lock together.
 
 ```sh
@@ -124,24 +124,24 @@ cd demo
 
 Pass `--data project_name=calc` to override the directory name. Copier
 defaults to Registry versions and supplies the exact release records
-to `./buck2 mod resolve --records`. The launcher can initialize and check
+to `./buck2 mod resolve --records`. `./buck2` can initialize and check
 this selection on its own. Pass `--data dependency_source=git` to select
 Git pins. Inspect `.copier-answers.yml` for the saved choice and
 `MODULE.bzl` for the project's current dependency sources. The starter
 repository checkout uses Git for its development workspace.
-Commit the answers file, launcher and lock. For template updates between
+Commit the answers file, both launchers and the lock. For template updates between
 tags start with a clean checkout, review the template, run
 `uvx copier update --trust` and inspect the diff.
 
 For an existing project, select exact releases in `MODULE.bzl` first.
 [Import the selected records](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry).
-With the Rust client installed, run `buckmod -C ../demo sync --registry URL`
-to import missing releases. The default is `https://registry.buckmod.dev`.
+Run `./buckmod sync` from the project root to import missing releases
+from `https://registry.buckmod.dev`.
 Set `BUCKMOD_REGISTRY` or pass `--registry URL` on each private import.
 `--offline` reuses cached metadata. Buck2 can still fetch source archives. For a
 project-relative JSON release map, run `./buck2 mod resolve --records FILE`
 in the project. Pass only source pins, `deps` and `platform` in each value.
-Use `buckmod sync` to project a verified catalog into that format. Review the manifest and lock together. Subsequent checks
+Review the manifest and lock together. Subsequent checks
 reuse locked metadata. The [resolver data model](https://github.com/buckmod/buckmod/blob/main/docs/data-model.md)
 distinguishes a release record from a direct source pin. Inspect
 `# buckmod.package` for the declared public requirements. Its `registry`
@@ -160,7 +160,7 @@ Run `python3 -m registry.publish DATA --sources .. --output dist` from
 Buckmod. Use the public `--base-url` for shared hosting. Serve `dist` at
 that same URL. Keep `history.json` with the publisher and back it up. Use one
 writer and upload immutable package archives and snapshots before updating
-`latest.json`. Verify discovery with `buckmod sync --registry URL` in a consumer
+`latest.json`. Verify discovery with `./buckmod sync --registry URL` in a consumer
 workspace. A loopback URL only works on the serving machine.
 The [official registry](https://github.com/buckmod/registry) admits GitHub
 namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to

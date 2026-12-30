@@ -1,7 +1,7 @@
 # C++ workspaces
 
 The [standalone C++ starter](https://github.com/buckmod/buck2-cpp-starter) owns the application,
-module example, DotSlash launcher and toolchain setup. Buckmod resolves
+module example, DotSlash launchers and toolchain setup. Buckmod resolves
 dependencies and verifies workspace configuration.
 
 ## Create a workspace
@@ -25,9 +25,8 @@ The destination directory supplies the module name. Pass
 
 The default `dependency_source=registry` renders literal release selectors.
 Copier passes the template's exact release records to
-`./buck2 mod resolve --records`. The new workspace needs only its launcher
-to verify the lock and fetch the archives. The optional Rust client
-handles later [registry updates](#select-a-registry).
+`./buck2 mod resolve --records`. Use `./buck2` to verify the lock and
+fetch the archives. Run `./buckmod` for later [registry updates](#select-a-registry).
 
 For a workspace pinned to Git commits, use the following command.
 
@@ -36,14 +35,15 @@ uvx copier copy --trust --defaults --data dependency_source=git gh:buckmod/buck2
 ```
 
 Copier remembers the selection across updates. If you use `--skip-tasks`,
-review the files and run `buckmod sync` for Registry or `./buck2 mod resolve`
+review the files and run `./buckmod sync` for Registry or `./buck2 mod resolve`
 for Git. Then run `./buck2 mod check`.
 
-The launcher selects Buck2, its bundled Prelude and the resolver. The
-starter declares its toolchain rules and developer tools as `dev_deps`
-in `MODULE.bzl`. Commit `.copier-answers.yml`, the
-launcher, configuration, manifest and
-`.buckconfig.d/modules.lock`. New checkouts build directly. For template
+Both project types include two launchers. Use `./buck2` to build and
+resolve dependencies, and `./buckmod` to edit them. DotSlash downloads
+each tool on first use. The starter declares its toolchain rules and
+developer tools as `dev_deps` in `MODULE.bzl`. Commit `.copier-answers.yml`,
+both launchers, the configuration, the manifest and `.buckconfig.d/modules.lock`.
+New checkouts build directly. For template
 updates between tags, run `uvx copier update --trust` in a clean Git
 worktree after reviewing the target revision. Check the diff and rerun
 the workspace tests.
@@ -85,14 +85,14 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 ## Select a registry
 
-Install the [Buckmod CLI](cli.md#install-the-cli) on `PATH` and run
-the commands below from the project root. The default catalog is
+Run the project's [Buckmod CLI](cli.md#install-the-cli) from the
+workspace root. The default catalog is
 `https://registry.buckmod.dev`. For a private catalog set `BUCKMOD_REGISTRY`
 or pass `--registry URL` to each import. The endpoint belongs to the client.
 The root manifest selects packages by `owner/package@version`.
 
-Use `buckmod add` for a literal entry in `deps` or `dev_deps`. For a
-computed selector, edit its binding in `MODULE.bzl` and run `buckmod sync`.
+Use `./buckmod add` for a literal entry in `deps` or `dev_deps`. For a
+computed selector, edit its binding in `MODULE.bzl` and run `./buckmod sync`.
 Both paths verify the catalog and pass [release records](data-model.md#release-lookup)
 to the bundled resolver. The lock retains the records needed to replay that
 selection. The first build can still fetch archives from their source URLs.
@@ -102,7 +102,7 @@ For example, to import the published releases in the
 in your own project's `dev_deps`. Keep the project name and aliases.
 
 ```sh
-buckmod sync
+./buckmod sync
 ./buck2 mod check
 ./buck2 mod graph
 ./buck2 run //app:app
@@ -139,16 +139,16 @@ Choose the input you want to change. Run these commands in the project.
 | --- | --- |
 | Template files | Review the new tag, then run `uvx copier update --trust` from a clean checkout. |
 | Buck2, Prelude and the resolver | Replace the [DotSlash launcher](#pin-the-buck2-release) and check `./buck2 mod --help`. |
-| Optional Buckmod CLI | Replace the [CLI launcher or binary](cli.md#install-the-cli) and check `buckmod --version`. |
-| Git entry in `deps` or `dev_deps` | Pass a full commit to `buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `buckmod outdated`. |
-| Literal registry versions | Inspect `buckmod outdated` and preview `buckmod update --dry-run`. Run `buckmod update` to review and accept. |
-| Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `buckmod sync`. |
+| Buckmod CLI | Replace the [CLI launcher](cli.md#install-the-cli) and check `./buckmod --version`. |
+| Git entry in `deps` or `dev_deps` | Pass a full commit to `./buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `./buckmod outdated`. |
+| Literal registry versions | Inspect `./buckmod outdated` and preview `./buckmod update --dry-run`. Run `./buckmod update` to review and accept. |
+| Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `./buckmod sync`. |
 
 The [editor](cli.md) resolves and checks accepted edits. After changing
-the launcher or editing direct sources by hand, run `./buck2 mod resolve`
+`./buck2` or editing direct sources by hand, run `./buck2 mod resolve`
 and `./buck2 mod check`. Review and commit the changed inputs and lock together.
 
-For an audited import run `buckmod sync --snapshot SHA256`.
+For an audited import run `./buckmod sync --snapshot SHA256`.
 The digest identifies the download only. The client
 restores its own writes on verification failure and preserves detected concurrent edits.
 Keep builds idle during an update and review the resulting diff.
@@ -156,7 +156,7 @@ Keep builds idle during an update and review the resulting diff.
 ## Build a locked project
 
 Install DotSlash, Git, Python 3.11+ and a local Clang toolchain with libc++,
-LLD and clang-scan-deps. For style checks also install clang-format and clang-tidy. The launcher pins a Buck2
+LLD and clang-scan-deps. For style checks also install clang-format and clang-tidy. The `./buck2` launcher pins a Buck2
 build with bundled Buckmod, strict mappings and HTTP archive cells.
 Run `./buck2 mod --help` to inspect the native commands. The lock supplies
 the cells used by the project's BXL aliases.

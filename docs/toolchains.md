@@ -4,7 +4,7 @@ The root selects compiler rules as an ordinary development dependency.
 The [starter](https://github.com/buckmod/buck2-cpp-starter) calls it
 `cxx_rules`. Pin its Git commit or select an exact published version from
 a registry. Run `./buck2 mod resolve` after changing a Git pin. Use
-`buckmod sync` to import a new registry record.
+`./buckmod sync` to import a new registry record.
 
 ## Share a library through Git or a registry
 

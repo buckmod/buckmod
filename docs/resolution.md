@@ -203,7 +203,7 @@ whose keys identify exact releases.
 }
 ```
 
-Run `buckmod sync` to extract the build fields from a verified catalog.
+Run `./buckmod sync` to extract the build fields from a verified catalog.
 To supply the [release records](data-model.md#release-lookup) directly, use
 `./buck2 mod resolve --records records.json` with a project-relative file. Supply all required
 transitive releases in that file. The resolver looks up
@@ -278,7 +278,7 @@ any earlier backup aside first. Review and remove the backup after recovery.
 
 Restore the saved selection or regenerate it with `./buck2 mod resolve`.
 For registry pins, restore the original exact records with `--records FILE`
-or import available records with `buckmod sync`. A withdrawn record may
+or import available records with `./buckmod sync`. A withdrawn record may
 only be available in an older lock. Run `./buck2 mod check` after recovery.
 
 ## Loading boundaries

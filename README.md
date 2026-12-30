@@ -6,9 +6,9 @@ dependencies and import exact releases from a registry.
 
 The [Buck2 fork](https://github.com/buckmod/buck2/tree/buckmod/buckmod)
 owns the resolver. Its native `buck2 mod` commands read `MODULE.bzl` and
-maintain `.buckconfig.d/modules.lock`. Commit the lock and launcher so a
+maintain `.buckconfig.d/modules.lock`. Commit the lock and `./buck2` so a
 fresh checkout can build directly with Buck2. Git, HTTP archive and local
-dependencies work with the launcher alone. Buck2 fetches external cells
+dependencies work with `./buck2` alone. Buck2 fetches external cells
 on first use, including when it reads a direct source dependency's lock.
 
 A module is a source tree with a Buck2 build. It can contain many
@@ -34,10 +34,11 @@ cd demo
 ```
 
 The [starter](docs/workspaces.md#create-a-workspace) pins Buck2 and
-its bundled resolver in `./buck2`. Copier selects exact Registry releases
+its bundled resolver in `./buck2` and the dependency editor in `./buckmod`.
+Copier selects exact Registry releases
 by default and supplies the records needed to generate the lock. To use
 Git commits, pass `--data dependency_source=git` to `copier copy`.
-Commit the answers file, launcher, configuration, manifest and
+Commit the answers file, both launchers, configuration, manifest and
 `.buckconfig.d/modules.lock`. A fresh checkout can build directly.
 
 ## Choose a command
@@ -47,15 +48,15 @@ Commit the answers file, launcher, configuration, manifest and
 | Verify a checkout in CI | `./buck2 mod check` |
 | Inspect the locked graph or a selected source offline | `./buck2 mod graph` or `./buck2 mod explain cxx_rules` |
 | Refresh a lock after editing Git or local dependencies | `./buck2 mod resolve` followed by `./buck2 mod check` |
-| Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `buckmod sync` |
+| Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `./buckmod sync` |
 | Inspect compiler and runtime choices in the starter | `./buck2 bxl explain -- --target root//app:app` |
 
 Use `./buck2 mod check` to compare current inputs with the lock. Inspection
 shows the last installed selection even if a new declaration fails. If a
 broken lock blocks startup, see [recovery](docs/resolution.md#recover-a-damaged-lock).
 
-The project launcher provides the `mod` commands. The optional Rust
-client handles registry access and edits. The `bxl explain` alias comes
+`./buck2` provides the `mod` commands. `./buckmod` handles registry
+access and edits. The `bxl explain` alias comes
 from the project's C++ toolchain. See [workspace updates](docs/workspaces.md#update-a-project)
 for upgrading each part independently and [registry publication](docs/registry.md)
 for hosting a catalog.
@@ -67,27 +68,24 @@ check alone cannot identify missing imports in a library's `PACKAGE`.
 
 ## Edit direct dependencies
 
-Install the optional [Buckmod CLI](docs/cli.md#install-the-cli) to edit
-literal `deps` and `dev_deps` entries in `MODULE.bzl`. With DotSlash and
-`~/.local/bin` on your `PATH`, run the following from the project root.
+Run these commands from the generated project root. In another workspace,
+[install the CLI launcher](docs/cli.md#install-the-cli) next to `./buck2`
+and commit it with its executable bit.
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fsSL https://github.com/buckmod/buckmod/releases/latest/download/buckmod -o ~/.local/bin/buckmod
-chmod +x ~/.local/bin/buckmod
-buckmod --version
-buckmod outdated --json
-buckmod update --dry-run
+./buckmod --version
+./buckmod outdated --json
+./buckmod update --dry-run
 ```
 
-The launcher pins the CLI independently of the project's `./buck2`.
+You can upgrade `./buckmod` independently of `./buck2`.
 Each [release](https://github.com/buckmod/buckmod/releases) also includes
 standalone archives for Linux x86_64, Linux ARM64 and macOS ARM64.
 
 Use `add`, `remove` or `update` to change direct dependencies. Bulk updates
 select newer stable registry releases. Git dependencies appear as `pinned`.
 To move one, supply its new commit with
-`buckmod update cxx_rules --rev "$COMMIT" --dry-run`.
+`./buckmod update cxx_rules --rev "$COMMIT" --dry-run`.
 Review a diff and confirm by default, or use `--yes` to apply directly.
 The editor runs the project's `buck2 mod resolve` and `buck2 mod check`
 after each accepted edit. Commit the declaration and lock together.
@@ -134,7 +132,7 @@ To recreate the sample lock from scratch, supply the example records once.
 
 ## Add Buckmod to a project
 
-[Install a project launcher](docs/workspaces.md#pin-the-buck2-release)
+[Install the Buck2 launcher](docs/workspaces.md#pin-the-buck2-release)
 from the Buckmod fork. Register the cell in the
 root `.buckconfig` so a new workspace can resolve its first lock. The launcher selects both the client and the bundled resolver.
 
@@ -197,7 +195,7 @@ for local paths, conflict handling and producer lock requirements.
 
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
-Run `buckmod sync`. The Rust client extracts [release records](docs/data-model.md)
+Run `./buckmod sync`. The client extracts [release records](docs/data-model.md)
 from the verified catalog and supplies them in one resolver invocation.
 For a local collection of release records, pass
 `./buck2 mod resolve --records records.json`. Both paths supply the same
