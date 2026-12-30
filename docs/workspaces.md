@@ -97,6 +97,27 @@ The copy step replaces the starter manifest. For an existing project, edit
 only the dependencies you want to switch and keep the project's own name.
 Commit the updated manifest and lock.
 
+## Pin the Buck2 release
+
+The starter provides an executable `buck2` file. To add Buckmod to another
+project or upgrade Buck2 independently, download the `buck2` launcher from
+a specific [fork release](https://github.com/buckmod/buck2/releases).
+For example, run the following from the workspace root.
+
+```sh
+tag=2026-12-15.1
+curl -fsSL "https://github.com/buckmod/buck2/releases/download/$tag/buck2" -o buck2
+chmod +x buck2
+./buck2 --version
+./buck2 mod --help
+```
+
+Review the archive URLs and SHA-256 digests and commit the executable
+launcher. DotSlash downloads the matching Linux x86_64, Linux ARM64 or
+macOS ARM64 archive and caches it locally. The binary includes Prelude,
+the C++ module rules and Buckmod. Compiler selection and target SDKs
+remain [workspace settings](toolchains.md).
+
 ## Update a project
 
 Choose the input you want to change. Run these commands in the project.
@@ -104,7 +125,7 @@ Choose the input you want to change. Run these commands in the project.
 | Input | How to update |
 | --- | --- |
 | Template files | Review the new tag, then run `uvx copier update --trust` from a clean checkout. |
-| Buck2, Prelude and the resolver | Replace the [DotSlash launcher](https://github.com/buckmod/clangup/blob/main/docs/toolchains.md#installing-host-build-tools) and check `./buck2 mod --help`. |
+| Buck2, Prelude and the resolver | Replace the [DotSlash launcher](#pin-the-buck2-release) and check `./buck2 mod --help`. |
 | Git entry in `deps` or `dev_deps` | Pass a full commit to `buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `buckmod outdated`. |
 | Literal registry versions | Inspect `buckmod outdated` and preview `buckmod update --dry-run`. Run `buckmod update` to review and accept. |
 | Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `buckmod sync`. |

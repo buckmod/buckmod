@@ -32,7 +32,7 @@ jobs:
         if: hashFiles('candidate') == ''
         with:
           repository: buckmod/buck2
-          ref: 1b251b5b09e6baccc5992f2687663be33481e634
+          ref: 957950a69ea089539bd176c8bfc3d3c3aa42b1d7 # 2026-12-15.1
           path: src
           persist-credentials: false
       - name: Build the client with the candidate resolver

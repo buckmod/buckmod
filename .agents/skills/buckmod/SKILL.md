@@ -22,8 +22,10 @@ reads in build files.
 
 Build a locked checkout directly. In CI run `./buck2 mod check` before
 any regeneration. Inspect `./buck2 --version` and the DotSlash launcher
-when the project lacks `mod`. The launcher pins Buck2, Prelude and the
-resolver together. Inspect the installed selection offline with
+when the project lacks `mod`. Use the executable `buck2` asset from a
+[pinned fork release](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#pin-the-buck2-release).
+Review its URLs and digests before committing it. The launcher pins Buck2,
+Prelude and the resolver together. Inspect the installed selection offline with
 `./buck2 mod graph` and `./buck2 mod explain NAME`. Check for drift with
 `./buck2 mod check`. If lock syntax prevents startup, restore the tracked
 file or run `./buck2 mod recover` to save it as `modules.lock.bak` before

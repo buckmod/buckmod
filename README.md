@@ -82,8 +82,10 @@ after each accepted edit. Commit the declaration and lock together.
 
 ## Run the example
 
-Use a [Buck2 build](https://github.com/buckmod/clangup/tree/main/tools/buck2)
+The checked-in [launcher](buck2) pins a [Buck2 release](https://github.com/buckmod/buck2/releases)
 with native module commands, HTTP archive cells and strict cell mappings.
+Install [DotSlash](https://dotslash-cli.com/docs/installation/) on the host.
+It verifies and caches the archive for your platform on first use.
 Check `./buck2 mod --help` for the resolver commands. With a local client
 build, use its path in place of `./buck2` and set `BUCK2` to that absolute
 path for the Python test suite. Use the same build throughout a workspace.
@@ -121,7 +123,8 @@ To recreate the sample lock from scratch, supply the example records once.
 
 ## Add Buckmod to a project
 
-Use a Buck2 binary built with the Buckmod bundle. Register the cell in the
+[Install a project launcher](docs/workspaces.md#pin-the-buck2-release)
+from the Buckmod fork. Register the cell in the
 root `.buckconfig` so a new workspace can resolve its first lock. The launcher selects both the client and the bundled resolver.
 
 ```ini
