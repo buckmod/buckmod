@@ -19,7 +19,7 @@ Choose a publishing workflow based on who controls the catalog.
 
 Register the GitHub user or organization once through the
 [namespace policy](https://github.com/buckmod/registry/blob/main/namespaces.json).
-The official endpoint is `https://registry.buckmod.dev`. The owner and
+The official endpoint is `https://registry.buckmod.dev`. By default the owner and
 repository name form a lowercase package identity. For `acme/log`, the
 repository root must be a Buck2 cell with a manifest like this one.
 
@@ -95,6 +95,54 @@ version and a reason to change discovery. Withdraw dependents first.
 Withdrawal removes a version from the current index. The registry keeps
 earlier snapshots and package archives available to locked workspaces.
 To stop using a release, change the project declaration and regenerate the lock.
+
+## Publish a package set
+
+A repository can generate several independently locked packages at the same
+version. Register the repository's [family prefix](https://github.com/buckmod/registry/blob/main/README.md#delegate-a-component-family)
+before pushing a release tag. Each package keeps its own identity, archive,
+digest, lock and withdrawal history. For example, `acme/net` can publish
+`acme/net.core` and `acme/net.http` together.
+
+Generate the archives in dependency order. Use the final registry origin in
+every dependency record when resolving each lock. A local registry URL in a
+lock would disagree with the records the Worker verifies. Store each
+compressed archive under `modules/<owner>/<package>/<sha256>.tar.gz` beside
+a release manifest such as `release.json`.
+
+```json
+{
+  "origin": "https://registry.buckmod.dev",
+  "version": "1.2.0",
+  "packages": [
+    {"package": "acme/net.core", "sha256": "<core archive SHA-256>"},
+    {"package": "acme/net.http", "sha256": "<http archive SHA-256>"}
+  ]
+}
+```
+
+Prepare the files in a read-only job and transfer them as a workflow artifact.
+Give the publishing job `id-token: write` and call the pinned action with
+the path to that manifest. The action uses the generated files directly.
+
+```yaml
+- uses: buckmod/buckmod/publish@BUCKMOD_COMMIT
+  with:
+    manifest: release/release.json
+```
+
+The client checks the tag, destination, names and local archive digests
+before uploading. It reads back each staged object and sends the ordered
+`packages` array to `POST /v1/publish-set`. The Worker derives metadata from
+the archived locks and the version from the signed tag. List each package
+once, with its dependencies already published or earlier in the set.
+Readers see one new snapshot only after all members pass. A failed attempt
+can leave public content-addressed objects outside the catalog. Re-running
+the same tag reuses identical objects and published records.
+
+For a manual withdrawal or restoration, supply the action's `package` input
+with the qualified name, along with `operation`, `version` and `reason`.
+The repository itself remains the default package when this input is empty.
 
 ## Version third-party build rules
 

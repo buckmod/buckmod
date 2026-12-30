@@ -210,4 +210,9 @@ For [third-party build rules](https://github.com/buckmod/buckmod/blob/main/docs/
 use `A.B.C.R` with packaging revision `R` starting at 1 for each upstream
 version. Pair a date tag such as `2025-11-05` with `2025.11.5.1`.
 Publish dependencies first and use fully qualified cross-owner selectors.
+For a [package set](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#publish-a-package-set),
+check the reserved stem and numeric repository ID in `namespaces.json`.
+Build the archives with the destination registry URL in dependency order.
+Pass the generated release manifest to the action's `manifest` input. Use
+`package` for manual withdrawal or restoration of an individual component.
 A withdrawal hides a version from new snapshots and preserves prior locks.

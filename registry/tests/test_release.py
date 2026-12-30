@@ -1,12 +1,18 @@
 """Exercise the HTTP requests made by the release action."""
 
+import io
+import json
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import call, patch
+from urllib.error import HTTPError
 
-from registry import digest
+from registry import digest, encode
 from registry.metadata import read_package, verify_snapshots
-from registry.release import USER_AGENT, Client, prepare_files
+from registry.release import USER_AGENT, Client, main, prepare_files
 
 
 class Release(unittest.TestCase):
@@ -91,3 +97,108 @@ class Release(unittest.TestCase):
                 ("POST", USER_AGENT, "Bearer workflow"),
             ],
         )
+
+
+class ReleaseSet(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "release.json"
+        self.client = Client("https://example.org", lambda: "workflow")
+        self.items = []
+        self.data = {}
+        for name in ("suite.z", "suite.a"):
+            pkg = "owner/" + name
+            body = name.encode()
+            sha = digest(body)
+            path = self.root / f"modules/{pkg}/{sha}.tar.gz"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(body)
+            self.data[pkg] = path
+            self.items.append({"package": pkg, "sha256": sha})
+        self.doc = {
+            "origin": self.client.origin,
+            "version": "1",
+            "packages": self.items,
+        }
+        self.path.write_bytes(encode(self.doc))
+
+    def test_publishes_in_dependency_order(self):
+        with (
+            patch.object(self.client, "upload") as upload,
+            patch.object(self.client, "request") as request,
+            patch("registry.release.time.sleep"),
+        ):
+            self.client.publish_set("owner/suite", "1", self.path)
+        self.assertEqual(
+            upload.call_args_list,
+            [call("owner/suite.z", b"suite.z"), call("owner/suite.a", b"suite.a")],
+        )
+        request.assert_called_once()
+        path, body = request.call_args.args
+        self.assertEqual(path, "publish-set")
+        self.assertEqual(json.loads(body), {"packages": self.items})
+
+    def test_preflight_prevents_partial_uploads(self):
+        with patch.object(self.client, "upload") as upload:
+            for changes in (
+                {"origin": "https://other.org"},
+                {"version": "2"},
+                {"packages": []},
+                {"packages": [self.items[0]] * 257},
+                {"packages": self.items + self.items},
+                {"packages": [dict(self.items[0], package="owner/suite2.extra")]},
+                {"packages": [dict(self.items[0], package="another/suite.z")]},
+                {"packages": [dict(self.items[0], sha256="../bad")]},
+            ):
+                self.path.write_bytes(encode(self.doc | changes))
+                with self.assertRaises(ValueError):
+                    self.client.publish_set("owner/suite", "1", self.path)
+            self.path.write_bytes(encode(self.doc))
+            self.data["owner/suite.a"].write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                self.client.publish_set("owner/suite", "1", self.path)
+            upload.assert_not_called()
+
+    def test_retry_after(self):
+        with (
+            patch("registry.release.http.open") as http_open,
+            patch("registry.release.time.sleep") as sleep,
+        ):
+            http_open.side_effect = [
+                HTTPError(
+                    "https://example.org",
+                    429,
+                    "rate",
+                    {"Retry-After": "10"},
+                    io.BytesIO(),
+                ),
+                io.BytesIO(b"{}"),
+            ]
+            self.client.request("publish-set", b"{}")
+            sleep.assert_called_once_with(10)
+
+    def test_manual_component(self):
+        with (
+            patch.dict("os.environ", {"GITHUB_REPOSITORY": "Owner/Suite"}),
+            patch(
+                "sys.argv",
+                [
+                    "release",
+                    "withdraw",
+                    "--package",
+                    "owner/suite.z",
+                    "--version",
+                    "1",
+                    "--reason",
+                    "broken",
+                ],
+            ),
+            patch.object(Client, "request", return_value={}) as request,
+            patch("builtins.print"),
+        ):
+            main()
+            request.assert_called_once_with(
+                "withdraw/owner/suite.z/1", encode({"reason": "broken"})
+            )

@@ -287,7 +287,9 @@ using the pinned records in `registry/tests/fixtures`.
 ## Publisher interface
 
 The [GitHub publishing action](publish/action.yml) publishes a tagged
-repository as `owner/package@version` through GitHub OIDC. A workspace can
+repository as `owner/package@version` through GitHub OIDC. A repository
+with a delegated prefix can [publish a package set](docs/registry.md#publish-a-package-set)
+under the same tag. A workspace can
 use `deps = {"fmt": "acme/fmt@1.0.0"}` and keep `fmt//:fmt` in BUCK files.
 See [namespace registration and publication](docs/registry.md#publish-from-github).
 

@@ -4,6 +4,12 @@ inputs:
   operation:
     description: publish, withdraw or restore
     default: publish
+  manifest:
+    description: Path to a generated release set and its adjacent modules directory.
+    default: ''
+  package:
+    description: Qualified package name for a manual withdrawal or restoration.
+    default: ''
   version:
     description: Exact version for withdraw or restore
     default: ''
@@ -14,13 +20,16 @@ runs:
   using: composite
   steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      if: inputs.operation == 'publish' && inputs.manifest == ''
       with:
         persist-credentials: false
     - name: Submit the repository release
       shell: bash
       env:
         OPERATION: ${{ inputs.operation }}
+        MANIFEST: ${{ inputs.manifest }}
+        PACKAGE: ${{ inputs.package }}
         VERSION: ${{ inputs.version }}
         REASON: ${{ inputs.reason }}
       run: |
-        PYTHONPATH="$GITHUB_ACTION_PATH/.." python3 -P -m registry.release "$OPERATION" --version "$VERSION" --reason "$REASON"
+        PYTHONPATH="$GITHUB_ACTION_PATH/.." python3 -P -m registry.release "$OPERATION" --manifest "$MANIFEST" --package "$PACKAGE" --version "$VERSION" --reason "$REASON"
