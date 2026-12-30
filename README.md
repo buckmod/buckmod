@@ -47,6 +47,7 @@ Commit the answers file, both launchers, configuration, manifest and
 | --- | --- |
 | Verify a checkout in CI | `./buck2 mod check` |
 | Inspect the locked graph or a selected source offline | `./buck2 mod graph` or `./buck2 mod explain cxx_rules` |
+| [Find public targets and workspace bindings](docs/resolution.md#inspect-a-package-interface) | `./buck2 mod inspect NAME` |
 | Refresh a lock after editing Git or local dependencies | `./buck2 mod resolve` followed by `./buck2 mod check` |
 | Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `./buckmod sync` |
 | Inspect compiler and runtime choices in the starter | `./buck2 bxl explain -- --target root//app:app` |
@@ -122,9 +123,11 @@ and query the shared target directly.
 ./buck2 uquery 'deps(common//:data)'
 ```
 
-The command line accepts canonical names, including `common`. Putting
-`common//:data` directly in the root BUCK file requires declaring it as
-a direct dependency first.
+The command line accepts canonical cell names. A flat module such as
+`common` keeps its name. A qualified package such as `buckmod/boost.asio`
+uses the cell `buckmod.boost.asio`. BUCK files use their direct dependency
+aliases. To use `common//:data` in the root BUCK file, declare `common`
+as a direct dependency first.
 
 To recreate the sample lock from scratch, supply the example records once.
 

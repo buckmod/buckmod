@@ -26,7 +26,6 @@ def alias(value):
     if (
         not isinstance(value, str)
         or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value)
-        or value.startswith("_bmr_")
         or value in RESERVED
     ):
         raise ValueError(f"Invalid or reserved alias {value}")
@@ -71,7 +70,7 @@ def validate(key, entry):
         elif not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", identity):
             raise ValueError(f"{key}: expected exact registry versions")
     names = set(entry.get("deps", {}))
-    if name.split("/")[-1] in names:
+    if name.split("/")[-1] in names or name.replace("/", ".") in names:
         raise ValueError("Duplicate alias for the package itself")
     platform = entry.get("platform", [])
     if (

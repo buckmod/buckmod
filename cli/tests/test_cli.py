@@ -173,7 +173,9 @@ class CliTest(Workspace):
         # Direct imports have a closed schema even when a catalog adds fields.
         (self.root / "records.json").write_bytes(encode(enriched))
         self.lock.unlink()
-        self.run_mod("resolve", "--records", "records.json", error="Unknown module field")
+        self.run_mod(
+            "resolve", "--records", "records.json", error="Unknown module field"
+        )
 
     def test_release_origin_does_not_change_lock(self):
         self.manifest.write_text(
@@ -241,7 +243,7 @@ class CliTest(Workspace):
         self.assertIn(
             '"wire": local("lib", package = "org/lib")', self.manifest.read_text()
         )
-        self.assertIn("wire=_bmr_org__lib", self.lock.read_text())
+        self.assertIn("wire=org.lib", self.lock.read_text())
         [row] = json.loads(self.cli("outdated", "--json"))
         self.assertEqual((row["alias"], row["package"]), ("wire", "org/lib"))
         self.cli("remove", "org/lib", "-y")

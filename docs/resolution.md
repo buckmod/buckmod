@@ -23,14 +23,17 @@ the same repository name. They occupy separate cells. The root keys
 `overrides` by the complete identity. In this example
 `checkout/MODULE.bzl` declares `module("fmt", ...)`.
 
-The lock records package identities in `[buckmod_packages]`. Generated cell
-names start with the reserved prefix `_bmr_`. The owner and repository
-are separated by two underscores. A published cell keeps its repository
-name as a self alias when that name is available. Explicitly choose a
-different alias for a same-named dependency. Use `mod explain` with a root
-alias or the full identity. A local alias never supplies the owner. A bare
-version selects a separate flat module key, so `"fmt": "1"` cannot satisfy
-`acme/fmt@1`. Use the full selector even for sibling repositories.
+Buckmod maps `owner/package` to the canonical cell `owner.package`. The lock
+records this mapping in `[buckmod_packages]`. For example, the package
+`buckmod/boost.asio` uses cell `buckmod.boost.asio`. An unqualified module
+keeps its name. Resolution fails if two packages or a package and a workspace
+cell claim the same cell name.
+
+A published cell keeps its package name as a self alias when available.
+Choose a different alias for a same-named dependency. Use `mod explain`
+with a root alias or the full identity. A bare version selects a separate
+flat module key, so `"fmt": "1"` cannot satisfy `acme/fmt@1`. Use the full
+selector even for sibling repositories.
 
 The same selectors work in `dev_deps`. The consuming root selects its own development tools.
 
@@ -255,6 +258,53 @@ visible cells and override status. Both commands read the graph from the
 project lock. They work in a cold checkout with no cached dependencies,
 including when `MODULE.bzl` is missing or contains an error. Use `mod check`
 to check freshness. Checking a source pin can trigger a download.
+
+## Inspect a package interface
+
+Check `./buck2 mod --help` for `inspect` in the project's pinned client.
+Once the package is locked, query it by root alias or package identity.
+
+```sh
+./buck2 mod inspect regex
+./buck2 mod inspect buckmod/re2 --targets
+./buck2 mod inspect acme/codec --bindings
+./buck2 mod inspect acme/codec --json
+```
+
+The report lists the selected version, source, canonical cell, root aliases,
+public targets and binding points. Buck2 reads the selected cell's BUCK files
+and their Starlark imports, which may require a download. A local checkout
+reflects BUCK file edits immediately. Inspection leaves the lock unchanged.
+
+With `deps = {"regex": "buckmod/re2@2026.12.8.1"}`, the target list includes
+`regex//:re2`. Pass `--targets` for sorted labels alone. These are normal rules
+with unrestricted public visibility. A package that supplies only Starlark
+files can have an empty list. When the package has several root aliases,
+pass the one you want to use. The package identity selects the first alias
+in lexical order. For a transitive dependency, the CLI prints canonical
+labels suitable for queries. Add a direct dependency before using its targets
+in root BUCK files.
+
+The workspace can supply a dependency through a
+[`bindable_alias`](https://github.com/buckmod/buck2/blob/buckmod/docs/concepts/buckconfig.md#label_bindings)
+even when the alias is private or transitive. Copy the canonical binding key
+from `--bindings` into the root's `[label_bindings]` section or try it with
+`--bind`. The root resolves the replacement label using its direct mappings.
+For example, if the reported key is `acme.codec//:compression`, try
+the system library defined by the root project.
+
+```sh
+./buck2 mod inspect acme/codec --bindings --bind acme.codec//:compression=//system:zlib
+./buck2 cquery 'deps(acme.codec//:compression, 1)' --bind acme.codec//:compression=//system:zlib
+```
+
+All three queries support `--json`. `graph` returns the root mapping and
+locked nodes. `explain` reports one selection, including its requests and
+root aliases. `inspect` adds `targets` and `bindings` unless a filter omits
+one of them. Each binding contains its canonical `label`, the package's
+`default`, the current `actual` and an `overridden` flag. The values preserve
+unconfigured `select()` expressions. Use `cquery` to check the selected
+dependency under a particular configuration.
 
 ## Update the lock
 

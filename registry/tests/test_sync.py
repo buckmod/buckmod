@@ -44,8 +44,8 @@ class Sync(test_registry.Workspace):
             {
                 "prelude": "bundled",
                 "buckmod": "bundled",
-                "_bmr_buckmod__rules_cpp_toolchain": "git",
-                "_bmr_buckmod__cpp_devtools": "git",
+                "buckmod.rules_cpp_toolchain": "git",
+                "buckmod.cpp_devtools": "git",
             },
         )
         self.buck("run", "//app:app")
@@ -195,7 +195,7 @@ class Sync(test_registry.Workspace):
         self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
         for key in ["cpp_devtools", "rules_cpp_toolchain"]:
             self.assertEqual(
-                git_lock["buckmod_packages"]["_bmr_buckmod__" + key], "buckmod/" + key
+                git_lock["buckmod_packages"]["buckmod." + key], "buckmod/" + key
             )
         self.assertNotIn("rules_cppm", git_lock["cells"])
         # The Git starter and the registry example release independently.
@@ -206,12 +206,12 @@ class Sync(test_registry.Workspace):
         for name, version in versions.items():
             cell = "external_cell_" + name
             self.assertEqual(
-                git_lock["external_cell__bmr_buckmod__" + name]["git_origin"],
+                git_lock["external_cell_buckmod." + name]["git_origin"],
                 (self.sources / name).as_uri(),
             )
             self.assertEqual(
-                git_lock["external_cell__bmr_buckmod__" + name]["commit_hash"],
-                starter["external_cell__bmr_buckmod__" + name]["commit_hash"],
+                git_lock["external_cell_buckmod." + name]["commit_hash"],
+                starter["external_cell_buckmod." + name]["commit_hash"],
             )
             entry = index[f"{name}@{version}"]
             for key in ("url", "sha256"):

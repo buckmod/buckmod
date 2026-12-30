@@ -1,7 +1,8 @@
 [
   {"name": "public alias", "valid": true, "entry": {"deps": {"wire": "other/codec@1"}}},
   {"name": "registry alias", "valid": true, "entry": {"deps": {"registry": "other/codec@1"}}},
-  {"name": "cell prefix", "valid": false, "entry": {"deps": {"_bmr_local": "other/codec@1"}}},
+  {"name": "dotted alias", "valid": true, "entry": {"deps": {"other.codec": "other/codec@1"}}},
+  {"name": "canonical self alias", "valid": false, "entry": {"deps": {"org.thing": "other/codec@1"}}},
   {"name": "reserved", "valid": false, "entry": {"deps": {"prelude": "other/codec@1"}}},
   {"name": "implicit owner", "valid": false, "entry": {"deps": {"wire": "1"}}},
   {"name": "flat selector", "valid": false, "entry": {"deps": {"wire": "codec@1"}}},

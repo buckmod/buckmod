@@ -85,6 +85,17 @@ effective settings and cell paths. Verification can run before loading a
 root BUCK file or execution platform. Inspect local overrides for a section/key mismatch.
 Run the resolver check even when the recorded inputs digest matches.
 
+Check `./buck2 mod --help` for `inspect` before querying a
+[package interface](https://github.com/buckmod/buckmod/blob/main/docs/resolution.md#inspect-a-package-interface).
+Use `./buck2 mod inspect NAME --targets` for public targets and `--bindings`
+for workspace binding keys. Inspection loads BUCK files and can fetch cells.
+Map `owner/package` to the canonical cell `owner.package`. For example,
+`buckmod/boost.asio` maps to `buckmod.boost.asio`. Copy the canonical key
+such as `acme.codec//:compression` for `--bind` even for transitive packages.
+Use direct aliases in BUCK files. The root's direct mappings resolve the
+replacement. Compare `default` and `actual` in
+`mod inspect NAME --json`, then use `cquery` to evaluate configured selections.
+
 Use `./buck2 mod graph` and `./buck2 mod explain <module>` to follow requests, pins and
 visible aliases. A label accepted by the CLI may still be invisible in a
 BUCK file. Check that cell's direct `deps` keys and

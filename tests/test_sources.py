@@ -63,7 +63,7 @@ class Sources(Workspace):
         self.manifest.write_text(module("consumer", deps={"api": api}))
         self.run_mod("resolve")
         self.run_mod("check")
-        self.assertIn("api = fmt=_bmr_org__fmt", self.lock.read_text())
+        self.assertIn("api = fmt=org.fmt", self.lock.read_text())
 
     def test_producer_exports_declared_releases(self):
         releases = {

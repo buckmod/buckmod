@@ -118,7 +118,7 @@ a specific [fork release](https://github.com/buckmod/buck2/releases).
 For example, run the following from the workspace root.
 
 ```sh
-tag=2026-12-15.1
+tag=2026-12-15.2
 curl -fsSL "https://github.com/buckmod/buck2/releases/download/$tag/buck2" -o buck2
 chmod +x buck2
 ./buck2 --version
@@ -146,7 +146,10 @@ Choose the input you want to change. Run these commands in the project.
 
 The [editor](cli.md) resolves and checks accepted edits. After changing
 `./buck2` or editing direct sources by hand, run `./buck2 mod resolve`
-and `./buck2 mod check`. Review and commit the changed inputs and lock together.
+and `./buck2 mod check`. Check any `[label_bindings]` keys against
+`./buck2 mod inspect NAME --bindings`. Buck2 matches these labels exactly,
+so an outdated cell name can silently select the default dependency.
+Review and commit the changed inputs and lock together.
 
 For an audited import run `./buckmod sync --snapshot SHA256`.
 The digest identifies the download only. The client

@@ -219,7 +219,9 @@ can also use `name@version`. An ordinary package supplies an
 archive URL and SHA-256, an optional `strip_prefix` and its public
 dependency metadata. The `deps` keys are local aliases. For namespaced
 packages their values must be fully qualified, even for another package
-under the same owner. Development dependencies belong to the root lock.
+under the same owner. A package such as `acme/calc` reserves `calc` and
+`acme.calc` for itself. Use another alias for dependencies with the same
+name. Development dependencies belong to the root lock.
 The [shared examples](../tests/metadata.json) exercise the same public
 record contract in the resolver, publisher and Registry Worker.
 

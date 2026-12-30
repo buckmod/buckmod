@@ -76,7 +76,7 @@ class Protocol(Workspace):
         self.buck("mod", "check")
         lock = (cfg / "modules.lock").read_text()
         self.assertIn(self.origin + "/company.tar.gz", lock)
-        self.assertIn("_bmr_buckmod__rules_cpp_toolchain = git.", lock)
+        self.assertIn("buckmod.rules_cpp_toolchain = git.", lock)
         self.assertNotIn("/company.tar.gz", requests)
         output = self.work / "hello"
         self.buck("build", "company//:internal", "--out", str(output))

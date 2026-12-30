@@ -22,6 +22,7 @@ module(
 | --- | --- |
 | Requirement | The declaring package binds its local alias `wire` to a request for `acme/codec@1`. Its BUCK files can refer to targets such as `wire//:codec`. |
 | Package identity | `acme/codec` groups all requests for the same package, even under different aliases. A flat identity such as `codec` is distinct. |
+| Canonical cell | Buckmod mounts `acme/codec` as `acme.codec` for every source and version. Workspace binding keys use canonical labels such as `acme.codec//:compression`. |
 | Module key | `acme/codec@1` identifies one exact release. The override selects a different key, `acme/codec@2`, for this workspace. |
 | Source pin (`SourcePin`) | The information Buck2 needs to locate a tree. An archive pin includes the URL, SHA-256 and optional `strip_prefix`. A Git pin includes the origin and commit. A local pin names a workspace directory. |
 
