@@ -1,11 +1,45 @@
 # Edit direct dependencies
 
-Run `cargo install --locked --path cli` from a Buckmod checkout with a
-current stable Rust toolchain, a C compiler and CMake. Run the resulting
-`buckmod` command from the directory containing `MODULE.bzl`, or use
+Run `buckmod` from the directory containing `MODULE.bzl`, or use
 `-C DIR` to select a project. The CLI edits the root declaration. The
-Buck2 client's bundled resolver selects the graph and generates
-`.buckconfig.d/modules.lock`.
+project's `./buck2` supplies the resolver that selects the graph and
+generates `.buckconfig.d/modules.lock`.
+
+## Install the CLI
+
+Each [GitHub Release](https://github.com/buckmod/buckmod/releases) includes
+a `buckmod` launcher for [DotSlash](https://dotslash-cli.com/docs/installation/).
+To pin the CLI in a workspace, download the launcher next to `./buck2`
+and commit it with its executable bit.
+
+```sh
+tag=v0.1.0
+curl -fsSL "https://github.com/buckmod/buckmod/releases/download/$tag/buckmod" -o buckmod
+chmod +x buckmod
+./buckmod --version
+./buckmod outdated --json
+```
+
+DotSlash verifies the platform archive against the launcher's SHA-256
+digest and caches the executable. Replace the launcher to update the CLI.
+For a [user installation](../README.md#edit-direct-dependencies), place it
+on `PATH` and use `buckmod` as in the examples below.
+
+For a standalone installation, download the matching archive and
+`SHA256SUMS` from the same release. Check the archive's SHA-256 digest,
+extract it and put the executable on `PATH`. The Linux builds link musl
+statically.
+
+| Platform | Archive |
+| --- | --- |
+| Linux x86_64 | `buckmod-x86_64-unknown-linux-musl.tar.gz` |
+| Linux ARM64 | `buckmod-aarch64-unknown-linux-musl.tar.gz` |
+| macOS ARM64 | `buckmod-aarch64-apple-darwin.tar.gz` |
+
+To build from source, run `cargo install --locked --path cli` from a
+Buckmod checkout with stable Rust, a C compiler and CMake.
+
+## Inspect dependencies
 
 The [C++ starter](workspaces.md#create-a-workspace) uses literal Registry
 versions by default. Run `buckmod outdated --json` to inspect them and
@@ -156,3 +190,12 @@ python3 cli/tests/test_cli.py -v
 
 Set `BUCKMOD_CLI` to the absolute path of the binary if using a custom
 Cargo target directory.
+
+## Publish a CLI release
+
+Set the package version in `cli/Cargo.toml`, refresh `cli/Cargo.lock`
+and run the client tests. Push a stable `vMAJOR.MINOR.PATCH` tag on
+the tested commit. The [release workflow](../.github/workflows/cli-release.yml)
+checks each native binary against the tag and runs the Rust tests on
+each platform. Once all three builds pass, it publishes the archives,
+their shared DotSlash launcher and `SHA256SUMS` in one GitHub Release.

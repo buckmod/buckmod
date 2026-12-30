@@ -10,7 +10,7 @@ use registry::{Index, latest, newer, valid_digest};
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 #[derive(Parser)]
-#[command(about = "Manage direct dependencies in MODULE.bzl")]
+#[command(version, about = "Manage direct dependencies in MODULE.bzl")]
 struct Cli {
     /// Workspace root
     #[arg(short = 'C', long, default_value = ".", global = true)]

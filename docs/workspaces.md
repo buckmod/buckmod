@@ -85,9 +85,8 @@ replace the Git source through a [root override](https://github.com/buckmod/buck
 
 ## Select a registry
 
-Install the [Rust client](cli.md) with `cargo install --locked --path cli`
-from a Buckmod checkout. The remaining examples assume the project is
-in `../demo` next to that checkout. The default catalog is
+Install the [Buckmod CLI](cli.md#install-the-cli) on `PATH` and run
+the commands below from the project root. The default catalog is
 `https://registry.buckmod.dev`. For a private catalog set `BUCKMOD_REGISTRY`
 or pass `--registry URL` to each import. The endpoint belongs to the client.
 The root manifest selects packages by `owner/package@version`.
@@ -101,11 +100,12 @@ selection. The first build can still fetch archives from their source URLs.
 For example, to import the published releases in the
 [example manifest](../examples/registry/MODULE.bzl), select the versions
 in your own project's `dev_deps`. Keep the project name and aliases.
-Run the following commands from a Buckmod checkout.
 
 ```sh
-buckmod -C ../demo sync
-(cd ../demo && ./buck2 mod check && ./buck2 mod graph && ./buck2 run //app:app)
+buckmod sync
+./buck2 mod check
+./buck2 mod graph
+./buck2 run //app:app
 ```
 
 Review and commit the updated manifest and lock.
@@ -139,6 +139,7 @@ Choose the input you want to change. Run these commands in the project.
 | --- | --- |
 | Template files | Review the new tag, then run `uvx copier update --trust` from a clean checkout. |
 | Buck2, Prelude and the resolver | Replace the [DotSlash launcher](#pin-the-buck2-release) and check `./buck2 mod --help`. |
+| Optional Buckmod CLI | Replace the [CLI launcher or binary](cli.md#install-the-cli) and check `buckmod --version`. |
 | Git entry in `deps` or `dev_deps` | Pass a full commit to `buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `buckmod outdated`. |
 | Literal registry versions | Inspect `buckmod outdated` and preview `buckmod update --dry-run`. Run `buckmod update` to review and accept. |
 | Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `buckmod sync`. |

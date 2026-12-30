@@ -67,22 +67,27 @@ check alone cannot identify missing imports in a library's `PACKAGE`.
 
 ## Edit direct dependencies
 
-Install the optional Rust client from a Buckmod checkout. Use it in an
-existing workspace to manage literal `deps` and `dev_deps` in `MODULE.bzl`.
+Install the optional [Buckmod CLI](docs/cli.md#install-the-cli) to edit
+literal `deps` and `dev_deps` entries in `MODULE.bzl`. With DotSlash and
+`~/.local/bin` on your `PATH`, run the following from the project root.
 
 ```sh
-cargo install --locked --path cli
-buckmod -C ../demo outdated --json
-buckmod -C ../demo update --dry-run
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/buckmod/buckmod/releases/latest/download/buckmod -o ~/.local/bin/buckmod
+chmod +x ~/.local/bin/buckmod
+buckmod --version
+buckmod outdated --json
+buckmod update --dry-run
 ```
 
-These examples assume the project is next to the Buckmod checkout.
-Git dependencies appear as `pinned`. To move one, supply its new commit
-with `buckmod -C ../demo update cxx_rules --rev "$COMMIT" --dry-run`.
-Bulk updates select newer stable registry releases.
+The launcher pins the CLI independently of the project's `./buck2`.
+Each [release](https://github.com/buckmod/buckmod/releases) also includes
+standalone archives for Linux x86_64, Linux ARM64 and macOS ARM64.
 
-Use the [Rust client's](docs/cli.md) `add`, `remove` and `update` commands
-to edit direct dependencies.
+Use `add`, `remove` or `update` to change direct dependencies. Bulk updates
+select newer stable registry releases. Git dependencies appear as `pinned`.
+To move one, supply its new commit with
+`buckmod update cxx_rules --rev "$COMMIT" --dry-run`.
 Review a diff and confirm by default, or use `--yes` to apply directly.
 The editor runs the project's `buck2 mod resolve` and `buck2 mod check`
 after each accepted edit. Commit the declaration and lock together.

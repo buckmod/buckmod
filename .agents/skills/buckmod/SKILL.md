@@ -34,9 +34,12 @@ regenerating. Use `./buck2 mod explain cxx_rules` for provider
 selection and `./buck2 bxl explain -- --target root//app:app` for the
 configured compiler and runtime.
 
-Buck2 reads cell definitions before BXL starts. For literal `deps` and `dev_deps`, use the optional
-[dependency editor](https://github.com/buckmod/buckmod/blob/main/docs/cli.md) installed with
-`cargo install --locked --path cli` from a Buckmod checkout.
+For literal `deps` and `dev_deps`, use the optional
+[dependency editor](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#install-the-cli).
+Prefer the project's `./buckmod` if present. Otherwise check `buckmod --version`
+on `PATH`. Each [CLI release](https://github.com/buckmod/buckmod/releases)
+provides a `buckmod` DotSlash launcher and standalone archives. Keep the
+CLI pin independent of the project's `./buck2` resolver.
 Inspect `buckmod outdated --json`. Preview `buckmod add OWNER/NAME@VERSION`,
 `buckmod remove ALIAS` or `buckmod update ALIAS` with `--dry-run`.
 Use `--dev` on add to put the dependency in `dev_deps`.
