@@ -5,20 +5,17 @@ import re
 import subprocess
 from pathlib import Path
 
-from registry import load, token
+from registry import load
 
 
 def fetch(data, dest, origin):
-    records = []
+    seen = set()
     modules = data / "modules"
     for path in sorted(
         [*modules.glob("*/*/metadata.json"), *modules.glob("*/*/*/metadata.json")]
     ):
-        record = load(path)
-        version = token(path.parent.name) if record.get("manifest") else None
-        records.append((record["source"], version))
-    seen = set()
-    for source, version in records:
+        # Fixture versions describe the test registry. Git inputs are pinned independently.
+        source = load(path)["source"]
         if "url" in source:
             continue
         name, revision = source["repo"], source["commit"]
@@ -26,12 +23,12 @@ def fetch(data, dest, origin):
             "[a-f0-9]{40}", revision
         ):
             raise ValueError(f"Invalid Git pin {name}@{revision}")
-        if (name, revision, version) in seen:
+        if (name, revision) in seen:
             continue
         repo = dest / name
         if not repo.exists():
             subprocess.run(["git", "init", "--bare", "--quiet", repo], check=True)
-        ref = f"refs/tags/v{version}" if version else revision
+        ref = f"refs/heads/pin-{revision}"
         # Buck2 fetches the commits from these mirrors in consumer tests.
         # A shallow boundary prevents a fresh downstream clone from using them.
         subprocess.run(
@@ -43,7 +40,7 @@ def fetch(data, dest, origin):
                 *(["--unshallow"] if (repo / "shallow").exists() else []),
                 "--no-tags",
                 f"{origin.rstrip('/')}/{name}.git",
-                f"{ref}:{ref}" if version else f"{revision}:refs/heads/pin-{revision}",
+                f"{revision}:{ref}",
             ],
             check=True,
         )
@@ -52,7 +49,7 @@ def fetch(data, dest, origin):
         ).strip()
         if actual != revision:
             raise ValueError(f"{name} {ref} points to {actual}, expected {revision}")
-        seen.add((name, revision, version))
+        seen.add((name, revision))
 
 
 if __name__ == "__main__":
