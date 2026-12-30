@@ -7,8 +7,10 @@ current stable Rust toolchain, a C compiler and CMake. Run the resulting
 Buck2 client's bundled resolver selects the graph and generates
 `.buckconfig.d/modules.lock`.
 
-For a Git-based [starter](workspaces.md#create-a-git-workspace), run
-`buckmod outdated --json` to see the pinned commits. Git and archive pins
+The [C++ starter](workspaces.md#create-a-workspace) uses literal Registry
+versions by default. Run `buckmod outdated --json` to inspect them and
+`buckmod update --dry-run` to preview changes. Projects generated with
+`--data dependency_source=git` show pinned commits. Git and archive pins
 need an explicit replacement. Bulk `update` considers literal registry
 versions only. For computed values such as `versions["rules_cpp_toolchain"]`,
 edit the binding in `MODULE.bzl` and run `buckmod sync`. For an existing checkout

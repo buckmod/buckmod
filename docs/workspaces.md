@@ -4,13 +4,13 @@ The [standalone C++ starter](https://github.com/buckmod/buck2-cpp-starter) owns 
 module example, DotSlash launcher and toolchain setup. Buckmod resolves
 dependencies and verifies workspace configuration.
 
-## Create a Git workspace
+## Create a workspace
 
 Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/),
 Python 3.11+ and a local C++ toolchain. The default uses Clang with libc++, LLD and
 clang-scan-deps. Run Copier from the parent of a new project directory.
-Review the selected template before granting `--trust`. It runs
-`./buck2 mod resolve` and `./buck2 mod check`.
+Review the selected template before granting `--trust`. Copier runs the
+bundled resolver and checks the resulting lock.
 
 ```sh
 uvx copier copy --trust --defaults gh:buckmod/buck2-cpp-starter demo
@@ -20,10 +20,24 @@ cd demo
 ```
 
 The destination directory supplies the module name. Pass
-`--data project_name=calc` to choose another. For a manual review use
-`--skip-tasks` instead of `--trust`, inspect the files and run the
-two setup commands yourself. On Linux, append
+`--data project_name=calc` to choose another. On Linux, append
 `-c cxx.compiler=gcc` to run or test with GCC.
+
+The default `dependency_source=registry` renders literal release selectors.
+Copier passes the template's exact release records to
+`./buck2 mod resolve --records`. The new workspace needs only its launcher
+to verify the lock and fetch the archives. The optional Rust client
+handles later [registry updates](#select-a-registry).
+
+For a workspace pinned to Git commits, use the following command.
+
+```sh
+uvx copier copy --trust --defaults --data dependency_source=git gh:buckmod/buck2-cpp-starter demo
+```
+
+Copier remembers the selection across updates. If you use `--skip-tasks`,
+review the files and run `buckmod sync` for Registry or `./buck2 mod resolve`
+for Git. Then run `./buck2 mod check`.
 
 The launcher selects Buck2, its bundled Prelude and the resolver. The
 starter declares its toolchain rules and developer tools as `dev_deps`
@@ -84,19 +98,17 @@ Both paths verify the catalog and pass [release records](data-model.md#release-l
 to the bundled resolver. The lock retains the records needed to replay that
 selection. The first build can still fetch archives from their source URLs.
 
-When a registry serves the versions in the [example manifest](../examples/registry/MODULE.bzl),
-run these commands from
-a Buckmod checkout to switch a fresh starter to that registry.
+For example, to import the published releases in the
+[example manifest](../examples/registry/MODULE.bzl), select the versions
+in your own project's `dev_deps`. Keep the project name and aliases.
+Run the following commands from a Buckmod checkout.
 
 ```sh
-cp examples/registry/MODULE.bzl ../demo/
 buckmod -C ../demo sync
 (cd ../demo && ./buck2 mod check && ./buck2 mod graph && ./buck2 run //app:app)
 ```
 
-The copy step replaces the starter manifest. For an existing project, edit
-only the dependencies you want to switch and keep the project's own name.
-Commit the updated manifest and lock.
+Review and commit the updated manifest and lock.
 
 ## Pin the Buck2 release
 

@@ -120,10 +120,15 @@ cd demo
 ```
 
 Pass `--data project_name=calc` to override the directory name. Copier
-resolves Git dependencies and verifies the lock.
-Commit the answers file, launcher and lock.
-For template updates between tags start with a clean checkout, review
-the template and run `uvx copier update --trust`. Check the resulting diff.
+defaults to Registry versions and supplies the exact release records
+to `./buck2 mod resolve --records`. The launcher can initialize and check
+this selection on its own. Pass `--data dependency_source=git` to select
+Git pins. Inspect `.copier-answers.yml` for the saved choice and
+`MODULE.bzl` for the project's current dependency sources. The starter
+repository checkout uses Git for its development workspace.
+Commit the answers file, launcher and lock. For template updates between
+tags start with a clean checkout, review the template, run
+`uvx copier update --trust` and inspect the diff.
 
 For an existing project, select exact releases in `MODULE.bzl` first.
 [Import the selected records](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry).

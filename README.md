@@ -33,9 +33,11 @@ cd demo
 ./buck2 test //...
 ```
 
-The [starter](docs/workspaces.md#create-a-git-workspace) pins Buck2 and
-its bundled resolver in `./buck2`. Copier resolves the Git pins in `MODULE.bzl`
-and checks the result. Commit the launcher, configuration, manifest and
+The [starter](docs/workspaces.md#create-a-workspace) pins Buck2 and
+its bundled resolver in `./buck2`. Copier selects exact Registry releases
+by default and supplies the records needed to generate the lock. To use
+Git commits, pass `--data dependency_source=git` to `copier copy`.
+Commit the answers file, launcher, configuration, manifest and
 `.buckconfig.d/modules.lock`. A fresh checkout can build directly.
 
 ## Choose a command
