@@ -10,8 +10,9 @@ existing checkout inspect `.buckconfig`, `MODULE.bzl` and
 `.buckconfig.d/modules.lock`. The launcher selects the client and its bundled resolver.
 Keep `buckmod = .buckmod/buckmod` in `[cells]`, `buckmod = bundled` in
 `[external_cells]` and `buckmod = root` in `[cell_mappings]`. Verify
-`./buck2 mod --help` before resolving the first lock. Use a Buck2 build
-containing your changes to exercise resolver edits in a consumer.
+`./buck2 mod --help` before resolving the first lock. Edit the resolver
+in the [Buck2 fork](https://github.com/buckmod/buck2/tree/buckmod/buckmod).
+The Buckmod repository owns the CLI, registry transport and publishing tools.
 
 Use one final `module(...)` call in `MODULE.bzl`. Bind shared values above
 the call. The dedicated evaluator provides `module`, `git`, `archive`,
@@ -127,7 +128,8 @@ to import missing releases. The default is `https://registry.buckmod.dev`.
 Set `BUCKMOD_REGISTRY` or pass `--registry URL` on each private import.
 `--offline` reuses cached metadata. Buck2 can still fetch source archives. For a
 project-relative JSON release map, run `./buck2 mod resolve --records FILE`
-in the project. Review the manifest and lock together. Subsequent checks
+in the project. Pass only source pins, `deps` and `platform` in each value.
+Use `buckmod sync` to project a verified catalog into that format. Review the manifest and lock together. Subsequent checks
 reuse locked metadata. The [resolver data model](https://github.com/buckmod/buckmod/blob/main/docs/data-model.md)
 distinguishes a release record from a direct source pin. Inspect
 `# buckmod.package` for the declared public requirements. Its `registry`
@@ -152,11 +154,13 @@ The [official registry](https://github.com/buckmod/registry) admits GitHub
 namespaces. Use `deps = {"wire": "acme/codec@1.0.0"}` and refer to
 `wire//:codec`. Key overrides by `acme/codec`.
 
-Run `./buck2 bxl //tests/resolve.bxl:test` in Buckmod. With sibling checkouts of
-`buck2-cpp-starter` and the two development repositories,
-run `BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` there for
-working trees. Set `BUCK2` to the fork binary's absolute path. Check
-`python3 tools/check_bundle.py "$BUCK2"` against the local Starlark files.
+For resolver edits, rebuild Buck2 from the fork and run
+`python3 tools/buckmod/verify_commands.py "$BUCK2"` there with `BUCK2`
+set to the rebuilt binary's absolute path. This exercises the bundled
+resolver and native command lifecycle. For Buckmod integration tests,
+use its pinned launcher or set `BUCK2` to a candidate binary. With sibling
+checkouts of the starter, toolchain and developer tools, run
+`BUCKMOD_SOURCES=.. python3 -m unittest discover -s tests` in Buckmod.
 Build the client with `cargo build --locked --manifest-path cli/Cargo.toml` before running
 `BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests`
 in Buckmod with the pinned test fixtures. Verify that a fresh consumer builds

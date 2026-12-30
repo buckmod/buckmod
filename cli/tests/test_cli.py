@@ -1,4 +1,4 @@
-"""Run the Rust client against the repository resolver and a loopback registry."""
+"""Run the Rust client against the Buck2 launcher and a loopback registry."""
 
 import fcntl
 import json
@@ -115,9 +115,9 @@ class CliTest(Workspace):
     def test_one_catalog_input_and_reachable_lock(self):
         self.index(
             {
-                "org/api@1": {"deps": {"leaf": "org/leaf@1"}},
+                "org/api@1": {"deps": {"leaf": "org/leaf@1"}, "description": "API"},
                 "org/leaf@1": {},
-                "org/unused@1": {},
+                "org/unused@1": {"homepage": "https://example.org"},
             }
         )
         launcher = self.root / "buck2"
@@ -129,12 +129,51 @@ class CliTest(Workspace):
         launcher.chmod(0o755)
         self.cli("add", "org/api", "--yes")
         batches = [
-            set(json.loads(line))
+            json.loads(line)
             for line in (self.root / "received").read_text().splitlines()
             if line
         ]
-        self.assertEqual(batches, [{"org/api@1", "org/leaf@1", "org/unused@1"}])
+        self.assertEqual(len(batches), 1)
+        records = batches[0]
+        self.assertEqual(set(records), {"org/api@1", "org/leaf@1", "org/unused@1"})
+        self.assertEqual(set(records["org/api@1"]), {"url", "sha256", "deps"})
+        self.assertEqual(set(records["org/unused@1"]), {"url", "sha256"})
         self.assertNotIn("org/unused", self.lock.read_text())
+
+    def test_catalog_metadata_stays_out_of_records(self):
+        self.manifest.write_text(module("app", deps={"api": "org/api@1"}))
+        releases = {
+            "org/api@1": {
+                "url": "https://example.org/api.tar.gz",
+                "sha256": "a" * 64,
+                "strip_prefix": "api-1",
+                "deps": {"wire": "org/codec@2"},
+                "platform": ["prelude"],
+            },
+            "org/codec@2": {
+                "git": "https://example.org/codec.git",
+                "commit": "b" * 40,
+            },
+        }
+        self.snapshot({"index.json": (encode(releases), False)})
+        first = self.cli("sync")
+        expected = self.lock.read_bytes()
+        enriched = {
+            key: dict(row, homepage="https://example.org", stats={"downloads": 42})
+            for key, row in releases.items()
+        }
+        self.snapshot({"index.json": (encode(enriched), False)})
+        self.assertNotEqual(self.cli("sync"), first)
+        self.assertEqual(self.lock.read_bytes(), expected)
+        self.lock.unlink()
+        self.cli("sync", "--offline")
+        self.assertEqual(self.lock.read_bytes(), expected)
+        self.assertIn("org/codec@2", self.run_mod("graph"))
+
+        # Direct imports have a closed schema even when a catalog adds fields.
+        (self.root / "records.json").write_bytes(encode(enriched))
+        self.lock.unlink()
+        self.run_mod("resolve", "--records", "records.json", error="Unknown module field")
 
     def test_release_origin_does_not_change_lock(self):
         self.manifest.write_text(

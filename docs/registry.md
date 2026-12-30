@@ -126,16 +126,28 @@ archives can contain executable build rules.
 
 The client limits both the download and the decompressed archive to 64 MiB.
 It verifies the compressed digest before reading the single regular
-`index.json` member, then passes the verified index to `mod resolve --records`
-once. The resolver selects the records to keep. The CLI checks the
-resulting lock and removes the temporary file. The project stores the
+`index.json` member. It converts the entries into a map of
+[release records](data-model.md#release-lookup) and supplies this map to
+`buck2 mod resolve --records` once. The resolver selects the records to
+keep. The CLI checks the resulting lock and removes the temporary file.
+The project stores the
 [exact records needed for replay](resolution.md#replaying-exact-records).
 Another client can supply the same map directly from a local directory or
 a per-package service. See [workspace updates](workspaces.md#update-a-project).
 
 ## Index format
 
-Official module keys use `owner/package@version`. Private static catalogs can also use `name@version`. An ordinary package supplies an
+The [CLI](../cli/src/registry.rs) projects each entry onto `url`, `sha256`,
+`strip_prefix`, `git`, `commit`, `deps` and `platform`, preserving the
+values and omitting absent fields. Descriptive fields such as `homepage`
+stay in the catalog. The cached snapshot
+retains the complete index. Use the projected map for direct `--records`
+imports. Buck2 validates the build fields for the releases it uses.
+A new field that affects the build requires support in both the client
+and the [resolver](https://github.com/buckmod/buck2/blob/buckmod/BUCKMOD.md#release-records).
+
+Official module keys use `owner/package@version`. Private static catalogs
+can also use `name@version`. An ordinary package supplies an
 archive URL and SHA-256, an optional `strip_prefix` and its public
 dependency metadata. The `deps` keys are local aliases. For namespaced
 packages their values must be fully qualified, even for another package

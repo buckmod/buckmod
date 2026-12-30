@@ -65,14 +65,15 @@ and local path rules.
 
 ## Release lookup
 
-The [Registry client](registry.md) verifies a snapshot and passes its
-`index.json` to the resolver as a map of module keys to release records.
-The resolver can also read that map from a project file via `--records`.
+The [registry client](registry.md) verifies a snapshot and extracts the
+fields in [Buck2's release record contract](https://github.com/buckmod/buck2/blob/buckmod/BUCKMOD.md#release-records)
+from each catalog entry. A project can supply the same map directly via
+`buck2 mod resolve --records FILE`.
 The client owns the registry URL, snapshot digest and cache path. Given the
 same declaration, source records and exact releases, either input produces
 the same lock.
 
-[Release lookup](../internal/closure.bzl) combines the root lock, records
+[Release lookup](https://github.com/buckmod/buck2/blob/buckmod/buckmod/internal/closure.bzl) combines the root lock, records
 inherited from direct sources and the optional import. Each producer must
 supply a complete public branch before Buckmod merges it with another
 branch. Records for the same key must agree. Buckmod consults imported
@@ -82,7 +83,7 @@ lock retains its record. Building it still requires the source tree.
 
 ## What the lock stores
 
-[Resolution](../internal/resolve.bzl) applies root overrides and includes
+[Resolution](resolution.md) applies root overrides and includes
 `dev_deps` in the workspace graph. The public closure follows the original
 `deps`. In the example, `calc` builds against version `2` but still requests
 version `1` when another project consumes it. Copying the selected graph

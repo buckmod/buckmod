@@ -203,8 +203,9 @@ whose keys identify exact releases.
 }
 ```
 
-Run `buckmod sync` to import a verified catalog, or pass a project-relative
-file with `./buck2 mod resolve --records records.json`. Supply all required
+Run `buckmod sync` to extract the build fields from a verified catalog.
+To supply the [release records](data-model.md#release-lookup) directly, use
+`./buck2 mod resolve --records records.json` with a project-relative file. Supply all required
 transitive releases in that file. The resolver looks up
 exact keys during one evaluation. It checks the selected records against
 locks from the workspace and its dependencies. A conflict for a required

@@ -315,7 +315,7 @@ fn run(cli: Cli) -> Result<()> {
             "sync installs a lock. Use mod graph to inspect the current graph"
         );
         let index = Index::load(&cli.registry, cli.offline, snapshot.as_deref())?;
-        workspace::apply(&root, &src, &src, Some(&index), true, false)?;
+        workspace::apply(&root, &src, &src, Some(&index.records), true, false)?;
         println!("{}", index.digest);
         return Ok(());
     }
@@ -386,7 +386,14 @@ fn run(cli: Cli) -> Result<()> {
         eprintln!("No dependency changes.");
         return Ok(());
     }
-    workspace::apply(&root, &src, &proposed, index.as_ref(), cli.yes, cli.dry_run)
+    workspace::apply(
+        &root,
+        &src,
+        &proposed,
+        index.as_ref().map(|i| &i.records),
+        cli.yes,
+        cli.dry_run,
+    )
 }
 
 fn split(s: &str) -> (&str, Option<&str>) {

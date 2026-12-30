@@ -2,7 +2,7 @@
 
 import json
 
-from test_http import Workspace
+from test_http import ROOT, Workspace
 
 
 class LockTest(Workspace):
@@ -19,6 +19,21 @@ class LockTest(Workspace):
             self.assertNotIn("Module lock matches", result)
         else:
             self.assertIn("Module lock matches", result)
+
+    def test_public_release_records(self):
+        pin = {"git": "https://example.org/library.git", "commit": "a" * 40}
+        for case in json.loads((ROOT / "tests/metadata.json").read_bytes()):
+            with self.subTest(case["name"]):
+                self.project(
+                    'module("app", deps={"thing":"org/thing@1"})\n',
+                    {"org/thing@1": pin | case["entry"], "other/codec@1": pin},
+                )
+                self.lock.unlink(missing_ok=True)
+                if case["valid"]:
+                    self.resolve()
+                else:
+                    self.run_mod("resolve", "--records", "records.json", error="org/thing")
+                    self.assertFalse(self.lock.exists())
 
     def test_exact_file(self):
         self.project('module("app")\n', {})

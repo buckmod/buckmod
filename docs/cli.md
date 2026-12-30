@@ -101,8 +101,9 @@ Buck2 may still fetch external cells.
 ### Import after manual edits
 
 Run `buckmod sync` to import metadata for exact declarations, including
-computed Starlark values. It verifies the catalog, passes
-the index to a single `mod resolve --records` invocation and runs `mod check`.
+computed Starlark values. It verifies the catalog and extracts the source
+pin, public dependencies and platform imports for each release. It sends
+that map to `buck2 mod resolve --records` once and runs `buck2 mod check`.
 Only the required records enter the lock. The manifest stays unchanged.
 Use `buckmod sync --snapshot SHA256` for a reviewed archive or
 `buckmod sync --offline` to reuse the locally cached index.

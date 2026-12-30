@@ -17,7 +17,30 @@ use std::{
 };
 
 const LIMIT: u64 = 64 << 20;
-type Records = BTreeMap<String, Value>;
+
+pub type ReleaseRecords = BTreeMap<String, ReleaseRecord>;
+
+/// A single entry accepted by `buck2 mod resolve --records`.
+#[derive(serde::Serialize)]
+#[serde(transparent)]
+pub struct ReleaseRecord(serde_json::Map<String, Value>);
+
+impl ReleaseRecord {
+    fn from_registry(entry: Value) -> Result<Self> {
+        let Value::Object(mut fields) = entry else {
+            bail!("expected a registry entry object")
+        };
+        // Keep values intact, including malformed pins. Buck2 validates each
+        // reachable record and compares it with previously locked inputs.
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "url" | "sha256" | "strip_prefix" | "git" | "commit" | "deps" | "platform"
+            )
+        });
+        Ok(Self(fields))
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,7 +102,7 @@ fn hash(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-fn unpack(bytes: &[u8], expected: &str) -> Result<Records> {
+fn unpack(bytes: &[u8], expected: &str) -> Result<ReleaseRecords> {
     ensure!(hash(bytes) == expected, "snapshot digest mismatch");
     let mut raw = Vec::new();
     MultiGzDecoder::new(bytes)
@@ -102,11 +125,14 @@ fn unpack(bytes: &[u8], expected: &str) -> Result<Records> {
         entries.next().is_none(),
         "unexpected registry archive member"
     );
-    ensure!(
-        records.values().all(Value::is_object),
-        "invalid registry records"
-    );
-    Ok(records.into_iter().collect())
+    records
+        .into_iter()
+        .map(|(key, entry)| {
+            let record = ReleaseRecord::from_registry(entry)
+                .with_context(|| format!("invalid registry entry {key}"))?;
+            Ok((key, record))
+        })
+        .collect()
 }
 
 fn cache_dir() -> Result<PathBuf> {
@@ -221,7 +247,7 @@ fn stable(s: &str) -> Option<Version> {
 }
 
 pub struct Index {
-    pub records: Records,
+    pub records: ReleaseRecords,
     pub digest: String,
 }
 impl Index {
@@ -266,6 +292,27 @@ mod tests {
         assert!(!newer("1.0", "1.0.0"));
         assert!(!newer("nightly", "2"));
     }
+    #[test]
+    fn release_projection_preserves_exact_inputs() {
+        let record = serde_json::json!({
+            "url": "https://example.org/src.tar",
+            "sha256": "a".repeat(64),
+            "strip_prefix": "src",
+            "deps": {"log": "org/log@1"},
+            "platform": ["prelude"],
+        });
+        let mut catalog = record.clone();
+        catalog["description"] = "index only".into();
+        let projected = ReleaseRecord::from_registry(catalog).unwrap();
+        assert_eq!(serde_json::to_value(projected).unwrap(), record);
+
+        // An explicit null and an absent field have different meanings.
+        let malformed = serde_json::json!({"git": "https://example.org/lib", "commit": null});
+        let projected = ReleaseRecord::from_registry(malformed.clone()).unwrap();
+        assert_eq!(serde_json::to_value(projected).unwrap(), malformed);
+        assert!(ReleaseRecord::from_registry(Value::Null).is_err());
+    }
+
     #[test]
     fn reject_duplicate_keys() {
         for input in [r#"{"a":1,"a":2}"#, r#"{"a":[{"b":true,"b":null}]}"#] {

@@ -1,10 +1,15 @@
 # Buckmod
 
-Buckmod resolves a root `MODULE.bzl` into a Buck2 configuration fragment.
-Declare a Git commit, HTTP archive or local checkout directly. Use an
-optional registry for exact versions and published metadata. Commit the lock
-so a fresh checkout can build with ordinary Buck2 commands. Buck2 fetches external cells on first
-use. Reading a direct source module's lock during resolution counts as first use.
+This repository provides the `buckmod` CLI, the [registry publisher](docs/registry.md)
+and a [GitHub Action](publish/action.yml). Use the CLI to edit direct
+dependencies and import exact releases from a registry.
+
+The [Buck2 fork](https://github.com/buckmod/buck2/tree/buckmod/buckmod)
+owns the resolver. Its native `buck2 mod` commands read `MODULE.bzl` and
+maintain `.buckconfig.d/modules.lock`. Commit the lock and launcher so a
+fresh checkout can build directly with Buck2. Git, HTTP archive and local
+dependencies work with the launcher alone. Buck2 fetches external cells
+on first use, including when it reads a direct source dependency's lock.
 
 A module is a source tree with a Buck2 build. It can contain many
 packages, targets and languages. The application chooses toolchains, platforms
@@ -97,13 +102,12 @@ The sample uses local source trees and exact records stored in the lock.
 ./buck2 mod graph
 ./buck2 mod explain common
 ./buck2 mod check
-./buck2 bxl //tests/resolve.bxl:test
 python3 -m unittest discover -s tests
 ```
 
 [Left](examples/left/BUCK) and [right](examples/right/BUCK) share
 [common](examples/common/BUCK). Inspect the local names
-and query the shared target directly:
+and query the shared target directly.
 
 ```sh
 ./buck2 audit cell --aliases
@@ -117,7 +121,7 @@ a direct dependency first.
 To recreate the sample lock from scratch, supply the example records once.
 
 ```sh
-./buck2 mod resolve --records examples/catalog/index.json
+./buck2 mod resolve --records examples/records.json
 ./buck2 mod check
 ```
 
@@ -186,15 +190,16 @@ for local paths, conflict handling and producer lock requirements.
 
 To add an exact dependency such as `"calc": "acme/calc@1.0"`, edit
 `MODULE.bzl` and [import its records](docs/workspaces.md#select-a-registry).
-Run `buckmod sync`. The Rust client supplies the verified index once.
+Run `buckmod sync`. The Rust client extracts [release records](docs/data-model.md)
+from the verified catalog and supplies them in one resolver invocation.
 For a local collection of release records, pass
 `./buck2 mod resolve --records records.json`. Both paths supply the same
 [release map](docs/data-model.md#release-lookup). The lock keeps the records
 needed by the workspace and its consumers.
 
 Generate the lock once and after changing dependencies. Buck2 reads
-configuration before running BXL. Buckmod reads direct source locks as data in a single BXL
-evaluation. The client replaces the lock only after resolution succeeds.
+configuration before running BXL. Its resolver reads direct source locks
+in a single evaluation. Buck2 installs the lock after resolution succeeds.
 
 ```sh
 ./buck2 mod resolve
@@ -249,14 +254,13 @@ selection and the responsibilities of each cell.
 
 ### Working-tree integration
 
-[Consumer CI](.github/workflows/consumer.yml) expands the release's bundled cell
-and compares its contents with the files selected by `bundle.json`. When they
-differ it builds Buck2 with the checkout's resolver. For local testing set
-`BUCK2` to that executable's absolute path and run
-`python3 tools/check_bundle.py "$BUCK2"` to check which code native commands use.
+[Consumer CI](.github/workflows/consumer.yml) uses the checked-in DotSlash
+launcher for CLI, publisher and workspace tests. To test a different Buck2
+build locally, set `BUCK2` to its absolute path. For resolver changes,
+follow the [fork's maintenance guide](https://github.com/buckmod/buck2/blob/buckmod/BUCKMOD.md#maintain-the-branch).
 
-The integration suite checks the current resolver,
-sample lock, Git repositories, archive cells and local overrides. To run the same integration suite locally,
+The integration suite exercises the sample lock, Git repositories,
+archive cells and local overrides. To run the full suite locally,
 place `buck2-cpp-starter`, `rules_cpp_toolchain` and
 `cpp_devtools` next to Buckmod. Set `BUCKMOD_SOURCES`
 to that directory and run `python3 -m unittest discover -s tests -v`.

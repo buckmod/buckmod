@@ -81,7 +81,7 @@ class Workspace(unittest.TestCase):
 
     def resolve(self):
         self.run_mod("resolve", "--records", "records.json")
-        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.run_mod("check")
         return (self.root / ".buckconfig.d/modules.lock").read_text()
 
     def config(self, index):
@@ -207,12 +207,12 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
             self.buck("targets", f"lib//{name}:", error="unknown cell alias")
         self.assertIn(
             "cxx_rules@2",
-            self.buck("bxl", "buckmod//mod.bxl:explain", "--", "--name", "cxx_rules"),
+            self.run_mod("explain", "cxx_rules"),
         )
-        # Only BXL evaluates the root declaration and enforces the lock.
+        # Builds consume the installed lock. The check detects stale declarations.
         root.write_text(root.read_text().replace('"app"', '"renamed"'))
         self.buck("build", "//:app")
-        self.buck("bxl", "buckmod//mod.bxl:check", error="[buckmod] inputs")
+        self.run_mod("check", error="[buckmod] inputs")
         self.assertNotEqual(lock, self.resolve())
         path = self.root / ".buckconfig.d/modules.lock"
         self.assertNotIn("buckmod_toolchain", path.read_text())
@@ -297,11 +297,11 @@ filegroup(name=compiler, srcs=[], visibility=["PUBLIC"])""",
         )
         self.assertIn(
             "adapter",
-            self.buck("bxl", "buckmod//mod.bxl:explain", "--", "--name", "adapter"),
+            self.run_mod("explain", "adapter"),
         )
         path.write_text(lock.replace("library = hook=adapter\n", ""))
         self.buck("build", "//:app", error="unknown cell alias")
-        self.buck("bxl", "buckmod//mod.bxl:check", error="[cell_mappings] library")
+        self.run_mod("check", error="[cell_mappings] library")
         path.write_text(lock.replace(other["sha256"], "0" * 64))
         self.buck("targets", "other//:data", error="0" * 64)
         path.write_text(lock)

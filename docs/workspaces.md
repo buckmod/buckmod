@@ -79,8 +79,9 @@ or pass `--registry URL` to each import. The endpoint belongs to the client.
 The root manifest selects packages by `owner/package@version`.
 
 Use `buckmod add` for a literal entry in `deps` or `dev_deps`. For a
-computed selector, edit its binding in `MODULE.bzl` and run `buckmod sync`. Both paths verify the catalog and pass it to the
-bundled resolver. The lock retains the records needed to replay that
+computed selector, edit its binding in `MODULE.bzl` and run `buckmod sync`.
+Both paths verify the catalog and pass [release records](data-model.md#release-lookup)
+to the bundled resolver. The lock retains the records needed to replay that
 selection. The first build can still fetch archives from their source URLs.
 
 When a registry serves the versions in the [example manifest](../examples/registry/MODULE.bzl),

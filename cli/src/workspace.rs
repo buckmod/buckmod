@@ -1,4 +1,4 @@
-use crate::registry::Index;
+use crate::registry::ReleaseRecords;
 use anyhow::{Context, Result, bail, ensure};
 use similar::TextDiff;
 use std::{
@@ -62,7 +62,7 @@ pub fn apply(
     root: &Path,
     old: &str,
     new: &str,
-    index: Option<&Index>,
+    records: Option<&ReleaseRecords>,
     yes: bool,
     dry_run: bool,
 ) -> Result<()> {
@@ -101,7 +101,7 @@ pub fn apply(
         cmd
     };
     let mut resolve = mod_cmd("resolve");
-    let tmp = index.map(|_| tempfile::tempdir_in(root)).transpose()?;
+    let tmp = records.map(|_| tempfile::tempdir_in(root)).transpose()?;
     // Keep the parent alive to restore both files if the foreground build
     // is interrupted. The child still receives terminal signals normally.
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -113,10 +113,10 @@ pub fn apply(
     }
     let mut generated = None;
     let result = (|| -> Result<()> {
-        if let (Some(index), Some(dir)) = (index, &tmp) {
+        if let (Some(records), Some(dir)) = (records, &tmp) {
             let path = dir.path().join("records.json");
             let relative = path.strip_prefix(root)?;
-            serde_json::to_writer(fs::File::create(&path)?, &index.records)?;
+            serde_json::to_writer(fs::File::create(&path)?, records)?;
             resolve.arg("--records").arg(relative);
         }
         ensure!(!cancelled.load(Ordering::Relaxed), "interrupted");
