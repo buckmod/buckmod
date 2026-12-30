@@ -270,6 +270,92 @@ class CliTest(Workspace):
         self.assertNotIn("acme/lib", self.lock.read_text())
         self.run_mod("check")
 
+    def test_packaging_revisions(self):
+        self.index(
+            {
+                f"org/fmt@{v}": {}
+                for v in (
+                    "12.1.1.1",
+                    "12.1.1.10",
+                    "12.1.1.2",
+                    "13.0.0.1",
+                    "14.0.0-rc.1",
+                )
+            }
+        )
+        self.cli("add", "org/fmt", "--as", "format", "-y")
+        self.assertIn('"format": "org/fmt@13.0.0.1"', self.manifest.read_text())
+        self.cli("update", "format@12.1.1.1", "-y")
+        before = self.manifest.read_bytes(), self.lock.read_bytes()
+        [row] = json.loads(self.cli("outdated", "--json"))
+        self.assertEqual(row["current"], "12.1.1.1")
+        self.assertEqual(row["revision"], "12.1.1.10")
+        self.assertEqual(row["upstream"], "13.0.0.1")
+        self.assertEqual(row["latest"], row["upstream"])
+        self.assertEqual(row["status"], "outdated")
+        table = self.cli("outdated")
+        self.assertIn("REVISION", table)
+        self.assertIn("UPSTREAM", table)
+        self.assertIn("12.1.1.10", table)
+        self.assertIn("13.0.0.1", table)
+        patch = self.cli("update", "format", "--dry-run")
+        self.assertIn("org/fmt@12.1.1.10", patch)
+        self.assertNotIn("13.0.0.1", patch)
+        self.assertEqual(before, (self.manifest.read_bytes(), self.lock.read_bytes()))
+        self.cli("update", "org/fmt", "--offline", "-y")
+        self.assertIn("org/fmt@12.1.1.10", self.lock.read_text())
+        self.assertEqual(self.cli("update", "--dry-run"), "")
+        [row] = json.loads(self.cli("outdated", "--json"))
+        self.assertEqual(row["status"], "upstream")
+        self.assertEqual(row["revision"], row["current"])
+        self.cli("update", "format", "--upstream", "--offline", "-y")
+        self.assertIn("org/fmt@13.0.0.1", self.lock.read_text())
+        [row] = json.loads(self.cli("outdated", "--json"))
+        self.assertEqual(row["status"], "current")
+        self.assertIsNone(row["upstream"])
+        self.run_mod("check")
+
+    def test_bulk_calendar_and_native_versions(self):
+        self.index(
+            {
+                "org/re2@2025.11.5.1": {},
+                "org/re2@2025.11.5.3": {},
+                "org/re2@2026.1.1.1": {},
+                "org/lib@1.2.3": {},
+                "org/lib@2.0.0": {},
+            }
+        )
+        self.cli("add", "org/re2@2025.11.5.1", "--dev", "-y")
+        self.cli("add", "org/lib@1.2.3", "-y")
+        self.cli("update", "-y")
+        self.assertIn("org/re2@2025.11.5.3", self.manifest.read_text())
+        self.assertIn("org/lib@2.0.0", self.manifest.read_text())
+        self.cli("update", "--upstream", "-y")
+        self.assertIn("org/re2@2026.1.1.1", self.manifest.read_text())
+        self.cli("update", "re2@2025.11.5.1", "-y")
+        self.assertIn("org/re2@2025.11.5.1", self.lock.read_text())
+        self.cli("update", "re2@2025.11.5", "-y", error="unavailable release")
+        self.run_mod("check")
+
+    def test_no_matching_revision(self):
+        self.index({"org/lib@1.2.4.1": {}})
+        self.manifest.write_text(module("app", deps={"lib": "org/lib@1.2.3.1"}))
+        [row] = json.loads(self.cli("outdated", "--json"))
+        self.assertIsNone(row["revision"])
+        self.assertEqual(row["status"], "unlisted")
+        self.assertEqual(row["upstream"], "1.2.4.1")
+        self.assertEqual(self.cli("update", "lib", "--dry-run"), "")
+        self.assertIn("1.2.4.1", self.cli("update", "lib", "--upstream", "--dry-run"))
+        for option in ("--rev", "--sha256"):
+            self.cli(
+                "update",
+                "lib",
+                "--upstream",
+                option,
+                "a" * 64,
+                error="cannot be used with",
+            )
+
     def test_explicit_versions(self):
         self.index({f"org/lib@{v}": {} for v in ("1", "2", "3.0.0-rc.1")})
         self.cli("add", "org/lib@1", "-y")

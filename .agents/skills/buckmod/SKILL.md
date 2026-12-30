@@ -50,7 +50,17 @@ put the qualified identity in `package` and keep the alias as the key.
 The Rust CLI defaults to the final path component. Use `--as` to change it.
 Expect Git dependencies to appear as `pinned`. Supply a full commit to
 `./buckmod update ALIAS --rev COMMIT`. Bulk updates consider literal
-registry versions only. Confirm interactively or use `--yes` for an authorized scripted edit.
+registry versions only.
+
+Check `./buckmod update --help` for `--upstream` before applying the
+[version policy](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#choose-a-registry-version).
+Unversioned `add` chooses the highest numeric release. Exact selectors
+always pin the given version. For four-part pins such as `12.2.1.1`,
+default updates keep the first three components fixed. Compare `revision`
+and `upstream` in `./buckmod outdated --json`. To upgrade upstream too,
+preview `./buckmod update ALIAS --upstream --dry-run`. One- to three-part
+versions can advance across major releases by default.
+Confirm interactively or use `--yes` for an authorized scripted edit.
 The client resolves and verifies accepted edits. Check the resulting
 manifest and lock diff together.
 
@@ -196,5 +206,8 @@ For publication, register the GitHub owner once
 in `namespaces.json`. Use the [OIDC release workflow](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#publish-from-github)
 at `.github/workflows/publish.yml` with a reviewed action pin. Match
 `module("codec", version = "1.0.0")` in `acme/codec` to the tag `v1.0.0`.
+For [third-party build rules](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#version-third-party-build-rules),
+use `A.B.C.R` with packaging revision `R` starting at 1 for each upstream
+version. Pair a date tag such as `2025-11-05` with `2025.11.5.1`.
 Publish dependencies first and use fully qualified cross-owner selectors.
 A withdrawal hides a version from new snapshots and preserves prior locks.

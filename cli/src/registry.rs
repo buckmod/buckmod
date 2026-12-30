@@ -1,7 +1,6 @@
 //! Discover the published index separately from Buck2's exact-record replay.
 use anyhow::{Context, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
-use semver::Version;
 use serde::{
     Deserialize,
     de::{Error, MapAccess, SeqAccess, Visitor},
@@ -234,18 +233,6 @@ pub fn valid_digest(text: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-// Permit the short numeric releases used in private catalogs. Ignore pre-releases
-// and build metadata when choosing a default, and keep the original spelling.
-fn stable(s: &str) -> Option<Version> {
-    let s = match s.split('.').count() {
-        1 => format!("{s}.0.0"),
-        2 => format!("{s}.0"),
-        _ => s.to_owned(),
-    };
-    let v = Version::parse(&s).ok()?;
-    (v.pre.is_empty() && v.build.is_empty()).then_some(v)
-}
-
 pub struct Index {
     pub records: ReleaseRecords,
     pub digest: String,
@@ -264,34 +251,9 @@ impl Index {
     }
 }
 
-pub fn latest<'a>(versions: &[&'a str]) -> Option<&'a str> {
-    versions
-        .iter()
-        .copied()
-        .filter_map(|s| Some((stable(s)?, s)))
-        .max()
-        .map(|(_, s)| s)
-}
-
-pub fn newer(current: &str, latest: &str) -> bool {
-    matches!((stable(current),stable(latest)),(Some(a),Some(b)) if a<b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn order_releases() {
-        assert_eq!(
-            latest(&["2", "2.9", "2.10.1", "3.0.0-rc.1", "nightly"]),
-            Some("2.10.1")
-        );
-        assert_eq!(latest(&["custom", "1.0.0+build"]), None);
-        assert!(newer("1.9", "1.10"));
-        assert!(!newer("1.9", "1.8"));
-        assert!(!newer("1.0", "1.0.0"));
-        assert!(!newer("nightly", "2"));
-    }
     #[test]
     fn release_projection_preserves_exact_inputs() {
         let record = serde_json::json!({

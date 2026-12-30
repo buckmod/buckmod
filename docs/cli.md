@@ -109,18 +109,6 @@ intact. To change several packages that require a common version of a
 transitive dependency, pass all their names to one `update`. Buckmod
 resolves the proposed declarations together.
 
-* `add owner/package` chooses the highest stable numeric release and writes
-  an exact version. `update` with no names proposes newer stable releases
-  for all literal registry pins in both groups. Selection can cross major
-  versions. Review the diff for API changes.
-* Automatic selection compares one to three numeric components and treats
-  missing components as zero. Choose a version explicitly with `@VERSION`
-  for a downgrade, a prerelease, a build suffix or a custom version.
-* `outdated` reports direct declarations. The JSON rows include the group,
-  alias, package, current value, latest stable version, available versions
-  and status. A newer candidate can still conflict with the rest of the
-  graph. A manual expression needs an edit at its definition.
-
 The default endpoint is `https://registry.buckmod.dev`. Set
 `BUCKMOD_REGISTRY` or pass `--registry URL` for a private catalog. Use
 HTTPS or loopback HTTP. Use complete selectors such as
@@ -136,6 +124,62 @@ archive for its digest. The cache is scoped to the endpoint under
 `$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or
 `~/.cache/buckmod`. Use `--offline` to require a cached index.
 Buck2 may still fetch external cells.
+
+### Choose a registry version
+
+`./buckmod add owner/package` writes the highest numeric release as an
+exact pin. The CLI compares one to four decimal components numerically,
+padding missing components with zeros for comparison only. Each component
+must fit in a `u64` and have no leading zeros. The spelling in the catalog
+is preserved. Use `@VERSION` to request a specific release, including a
+downgrade, prerelease, build suffix or custom version. A shorter selector
+such as `@12.1.1` always means that exact release.
+
+Four-part pins separate an upstream release from a packaging revision.
+For example, `12.1.1.3` packages upstream `12.1.1` for the third time.
+A date tag such as `2025-11-05` can use `2025.11.5.1`. See the
+[publishing convention](registry.md#version-third-party-build-rules).
+
+Suppose a catalog lists `acme/fmt` at `12.1.1.1`, `12.1.1.2` and
+`13.0.0.1`. The update examples each start at `12.1.1.1`.
+
+| Command | Selected pin |
+| --- | --- |
+| `./buckmod add acme/fmt` | `13.0.0.1` |
+| `./buckmod update fmt` | `12.1.1.2` |
+| `./buckmod update fmt --upstream` | `13.0.0.1` |
+| `./buckmod update fmt@12.1.1.2` | `12.1.1.2` |
+
+With no names, `./buckmod update` considers all literal registry pins in
+`deps` and `dev_deps`. For four-part pins it keeps the first three
+components fixed, even when the catalog only lists newer upstream releases.
+Pass `--upstream` to allow upstream upgrades for the selected packages.
+One- to three-part pins already follow the highest numeric release, which
+can cross major versions. Preview the combined diff with `--dry-run`.
+
+Check `./buckmod update --help` for `--upstream` before relying on this
+policy. Upgrade the [CLI launcher](#install-the-cli) if the flag is missing.
+
+### Read the update report
+
+`./buckmod outdated` compares each direct pin with the selected catalog.
+For the example above, `REVISION` shows `12.1.1.2` and `UPSTREAM` shows
+`13.0.0.1`. After upgrading to `12.1.1.2`, the status changes from
+`outdated` to `upstream`. A default update can act on the former. The
+latter requires `--upstream` or an exact selector.
+
+`./buckmod outdated --json` includes the group, alias, package, current
+pin, status and available releases. The three version fields use `null`
+when no matching release exists.
+
+| Field | Meaning |
+| --- | --- |
+| `revision` | Highest four-part release on the pinned upstream version, including the current revision if it is the highest. Only set for four-part pins. |
+| `upstream` | Highest release on a newer upstream version. For ordinary numeric pins, the highest newer release. |
+| `latest` | Highest numeric release across the entire package, independent of update policy. |
+
+A proposed release can still conflict with another dependency. Buck2
+checks exact versions across the graph when you accept the edits.
 
 ### Import after manual edits
 

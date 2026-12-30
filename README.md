@@ -82,8 +82,11 @@ You can upgrade `./buckmod` independently of `./buck2`.
 Each [release](https://github.com/buckmod/buckmod/releases) also includes
 standalone archives for Linux x86_64, Linux ARM64 and macOS ARM64.
 
-Use `add`, `remove` or `update` to change direct dependencies. Bulk updates
-select newer stable registry releases. Git dependencies appear as `pinned`.
+Use `add`, `remove` or `update` to change direct dependencies. For
+[four-part pins](docs/cli.md#choose-a-registry-version) such as `12.2.1.1`,
+`./buckmod update` advances the packaging revision. To preview an upstream
+upgrade for one package, run `./buckmod update NAME --upstream --dry-run`.
+Git dependencies appear as `pinned`.
 To move one, supply its new commit with
 `./buckmod update cxx_rules --rev "$COMMIT" --dry-run`.
 Review a diff and confirm by default, or use `--yes` to apply directly.

@@ -96,6 +96,26 @@ Withdrawal removes a version from the current index. The registry keeps
 earlier snapshots and package archives available to locked workspaces.
 To stop using a release, change the project declaration and regenerate the lock.
 
+## Version third-party build rules
+
+When a package supplies Buck2 rules for an upstream library, use
+`A.B.C.R`. The first three components identify the upstream release.
+Start `R` at 1 and increment it when the rules or patches change for
+that release. Reset it to 1 for a new upstream release. Keep the exact
+upstream tag, URL and source digest in the package's `BUCK` file.
+
+| Upstream tag | First packaging release | Revised build rules |
+| --- | --- | --- |
+| `12.2.1` | `12.2.1.1` | `12.2.1.2` |
+| `2025-11-05` | `2025.11.5.1` | `2025.11.5.2` |
+| `20250814.1` | `20250814.1.0.1` | `20250814.1.0.2` |
+
+For example, tag `module("fmt", version = "12.2.1.2")` as `v12.2.1.2`.
+Packages with their own release cycle can keep three-part versions.
+The [CLI update policy](cli.md#choose-a-registry-version) treats every
+four-part numeric pin as a packaging revision. The registry and resolver
+use the full version as the exact release identity.
+
 ## Discovery and identity
 
 Use an HTTPS base URL, including any path prefix. Local tests can use

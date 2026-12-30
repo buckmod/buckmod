@@ -141,7 +141,7 @@ Choose the input you want to change. Run these commands in the project.
 | Buck2, Prelude and the resolver | Replace the [DotSlash launcher](#pin-the-buck2-release) and check `./buck2 mod --help`. |
 | Buckmod CLI | Replace the [CLI launcher](cli.md#install-the-cli) and check `./buckmod --version`. |
 | Git entry in `deps` or `dev_deps` | Pass a full commit to `./buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `./buckmod outdated`. |
-| Literal registry versions | Inspect `./buckmod outdated` and preview `./buckmod update --dry-run`. Run `./buckmod update` to review and accept. |
+| Literal registry versions | Inspect `./buckmod outdated` and preview `./buckmod update --dry-run`. For [four-part pins](cli.md#choose-a-registry-version), use `./buckmod update NAME --upstream` to allow an upstream upgrade. |
 | Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `./buckmod sync`. |
 
 The [editor](cli.md) resolves and checks accepted edits. After changing

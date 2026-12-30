@@ -1,13 +1,15 @@
 //! The CLI edits root declarations. The workspace resolver owns the graph.
 mod edit;
 mod registry;
+mod version;
 mod workspace;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use edit::{Manifest, Pin};
-use registry::{Index, latest, newer, valid_digest};
+use registry::{Index, valid_digest};
 use std::{collections::BTreeSet, fs, path::PathBuf};
+use version::{candidates, latest};
 
 #[derive(Parser)]
 #[command(version, about = "Manage direct dependencies in MODULE.bzl")]
@@ -44,7 +46,7 @@ enum Action {
         #[arg(long)]
         snapshot: Option<String>,
     },
-    /// Add owner/package[@version] or a pinned source by package identity
+    /// Add the latest numeric release, an exact owner/package@version, or a pinned source
     Add {
         package: String,
         /// Declare a development dependency
@@ -61,10 +63,13 @@ enum Action {
         #[arg(required = true)]
         names: Vec<String>,
     },
-    /// Update selected declarations together, or all direct registry versions
+    /// Update direct dependencies, keeping four-part pins on the same upstream release
     Update {
         #[arg(value_name = "NAME[@VERSION]")]
         names: Vec<String>,
+        /// Allow four-part pins to advance to newer upstream releases
+        #[arg(long, conflicts_with_all = ["rev", "sha256"])]
+        upstream: bool,
         /// Replace a Git commit on one direct Git dependency
         #[arg(long, conflicts_with = "sha256")]
         rev: Option<String>,
@@ -72,7 +77,7 @@ enum Action {
         #[arg(long)]
         sha256: Option<String>,
     },
-    /// Compare direct declarations with published versions
+    /// Show available packaging revisions and upstream releases
     Outdated {
         #[arg(long)]
         json: bool,
@@ -155,10 +160,9 @@ impl Source {
     }
 }
 
-fn select(index: &Index, package: &str, version: Option<&str>) -> Result<String> {
-    let versions = index.versions(package);
-    let v = version.or_else(|| latest(&versions)).with_context(|| {
-        format!("no stable release of {package}, choose an exact version from {versions:?}")
+fn select(package: &str, versions: &[&str], version: Option<&str>) -> Result<String> {
+    let v = version.or_else(|| latest(versions)).with_context(|| {
+        format!("no numeric release of {package}, choose an exact version from {versions:?}")
     })?;
     ensure!(
         token(v) && versions.contains(&v),
@@ -171,41 +175,52 @@ fn outdated(manifest: &Manifest, index: Option<&Index>, json: bool) -> Result<()
     let mut rows = vec![];
     if !json {
         println!(
-            "{:<12} {:<24} {:<30} {:<16} LATEST",
-            "GROUP", "ALIAS", "PACKAGE", "CURRENT"
+            "{:<12} {:<24} {:<30} {:<16} {:<16} UPSTREAM",
+            "GROUP", "ALIAS", "PACKAGE", "CURRENT", "REVISION"
         );
     }
     for (name, e) in &manifest.entries {
-        let (package, current, available, status) = match &e.pin {
+        let (package, current, available, choices, status) = match &e.pin {
             Pin::Registry {
                 package, version, ..
             } => {
                 let vs = index.context("missing registry index")?.versions(package);
-                let status = match latest(&vs) {
-                    Some(v) if newer(version, v) => "outdated",
-                    _ if !vs.contains(&version.as_str()) => "unlisted",
-                    Some(v) if v == version => "current",
-                    _ => "pinned",
+                let choices = candidates(version, &vs);
+                let status = if choices.target(false).is_some() {
+                    "outdated"
+                } else if !vs.contains(&version.as_str()) {
+                    "unlisted"
+                } else if choices.upstream.is_some() {
+                    "upstream"
+                } else if choices.latest == Some(version.as_str()) {
+                    "current"
+                } else {
+                    "pinned"
                 };
-                (package.as_str(), version.as_str(), vs, status)
+                (package.as_str(), version.as_str(), vs, choices, status)
             }
-            Pin::Source { package, value, .. } => {
-                (package.as_str(), value.as_str(), vec![], "pinned")
-            }
-            Pin::Computed => ("expression", "-", vec![], "manual"),
+            Pin::Source { package, value, .. } => (
+                package.as_str(),
+                value.as_str(),
+                vec![],
+                Default::default(),
+                "pinned",
+            ),
+            Pin::Computed => ("expression", "-", vec![], Default::default(), "manual"),
         };
-        let best = latest(&available);
         if json {
             rows.push(serde_json::json!({
                 "group": e.group, "alias": name, "package": package,
-                "current": current, "latest": best, "status": status,
+                "current": current, "latest": choices.latest, "status": status,
+                "revision": choices.revision, "upstream": choices.upstream,
                 "available": available,
             }));
         } else {
             println!(
-                "{:<12} {name:<24} {package:<30} {current:<16} {} ({status})",
+                "{:<12} {name:<24} {package:<30} {current:<16} {:<16} {} ({status})",
                 e.group,
-                best.unwrap_or("-")
+                choices.revision.unwrap_or("-"),
+                choices.upstream.unwrap_or("-")
             );
             if matches!(status, "pinned" | "unlisted") && !available.is_empty() {
                 println!("  available: {}", available.join(", "));
@@ -221,6 +236,7 @@ fn outdated(manifest: &Manifest, index: Option<&Index>, json: bool) -> Result<()
 fn update(
     manifest: &Manifest,
     names: Vec<String>,
+    upstream: bool,
     rev: Option<String>,
     sha256: Option<String>,
     load: impl Fn() -> Result<Index>,
@@ -280,20 +296,27 @@ fn update(
             Some(existing) => existing,
             None => index.insert(load()?),
         };
-        let candidate = match select(fetched, package, exact) {
-            Ok(v) => v,
-            Err(e) if all => {
-                eprintln!("Skipping {key}: {e}");
+        let versions = fetched.versions(package);
+        let candidate = if exact.is_some() {
+            select(package, &versions, exact)?
+        } else {
+            let choices = candidates(version, &versions);
+            ensure!(
+                all || choices.latest.is_some(),
+                "no numeric release of {package}, choose an exact version from {versions:?}"
+            );
+            let Some(target) = choices.target(upstream) else {
+                if let Some(next) = choices.upstream {
+                    eprintln!("Keeping {key}@{version}. Use --upstream to select {next}.");
+                } else if choices.latest != Some(version.as_str()) {
+                    eprintln!(
+                        "Keeping {key}@{version}. Specify an exact version to change this pin."
+                    );
+                }
                 continue;
-            }
-            Err(e) => return Err(e),
+            };
+            target.to_owned()
         };
-        if exact.is_none() && !newer(version, &candidate) {
-            if candidate != *version {
-                eprintln!("Keeping {key}@{version}. Specify an exact version to change this pin.");
-            }
-            continue;
-        }
         let next = if *qualified {
             format!("{package}@{candidate}")
         } else {
@@ -358,7 +381,7 @@ fn run(cli: Cli) -> Result<()> {
                 text
             } else {
                 let fetched = load()?;
-                let version = select(&fetched, id, v)?;
+                let version = select(id, &fetched.versions(id), v)?;
                 index = Some(fetched);
                 let request = if id != name {
                     format!("{id}@{version}")
@@ -377,8 +400,13 @@ fn run(cli: Cli) -> Result<()> {
                 edits.push(manifest.remove(entry)?);
             }
         }
-        Action::Update { names, rev, sha256 } => {
-            (edits, index) = update(&manifest, names, rev, sha256, load)?;
+        Action::Update {
+            names,
+            upstream,
+            rev,
+            sha256,
+        } => {
+            (edits, index) = update(&manifest, names, upstream, rev, sha256, load)?;
         }
     }
     let proposed = edit::apply(&src, edits)?;
