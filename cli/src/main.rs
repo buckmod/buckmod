@@ -1,6 +1,7 @@
 //! The CLI edits root declarations. The workspace resolver owns the graph.
 mod edit;
 mod registry;
+mod unify;
 mod version;
 mod workspace;
 
@@ -12,7 +13,10 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 use version::{candidates, latest};
 
 #[derive(Parser)]
-#[command(version, about = "Manage direct dependencies in MODULE.bzl")]
+#[command(
+    version,
+    about = "Manage dependencies and root overrides in MODULE.bzl"
+)]
 struct Cli {
     /// Workspace root
     #[arg(short = 'C', long, default_value = ".", global = true)]
@@ -49,6 +53,9 @@ enum Action {
     /// Add the latest numeric release, an exact owner/package@version, or a pinned source
     Add {
         package: String,
+        /// Allow conflicting registry requests to unify across upstream releases
+        #[arg(long, conflicts_with_all = ["git", "archive", "path"])]
+        upstream: bool,
         /// Declare a development dependency
         #[arg(long)]
         dev: bool,
@@ -67,7 +74,7 @@ enum Action {
     Update {
         #[arg(value_name = "NAME[@VERSION]")]
         names: Vec<String>,
-        /// Allow four-part pins to advance to newer upstream releases
+        /// Allow upstream upgrades and unify conflicts across upstream releases
         #[arg(long, conflicts_with_all = ["rev", "sha256"])]
         upstream: bool,
         /// Replace a Git commit on one direct Git dependency
@@ -76,6 +83,12 @@ enum Action {
         /// Replace the digest on one archive dependency
         #[arg(long)]
         sha256: Option<String>,
+    },
+    /// Resolve packaging revision conflicts by adding exact root overrides
+    Unify {
+        /// Allow conflicting registry requests to unify across upstream releases
+        #[arg(long)]
+        upstream: bool,
     },
     /// Show available packaging revisions and upstream releases
     Outdated {
@@ -343,17 +356,19 @@ fn run(cli: Cli) -> Result<()> {
         return Ok(());
     }
     let manifest = Manifest::parse(&src)?;
+    let upstream = match &cli.command {
+        Action::Add { upstream, .. }
+        | Action::Update { upstream, .. }
+        | Action::Unify { upstream } => *upstream,
+        _ => false,
+    };
     let mut index = None;
     let load = || Index::load(&cli.registry, cli.offline, None);
     let mut edits = vec![];
     match cli.command {
         Action::Sync { .. } => unreachable!(),
         Action::Outdated { json } => {
-            if manifest
-                .entries
-                .values()
-                .any(|e| matches!(e.pin, Pin::Registry { .. }))
-            {
+            if manifest.has_registry() {
                 index = Some(load()?);
             }
             return outdated(&manifest, index.as_ref(), json);
@@ -363,6 +378,7 @@ fn run(cli: Cli) -> Result<()> {
             dev,
             alias,
             source,
+            ..
         } => {
             let (id, v) = split(&package);
             ensure!(
@@ -401,15 +417,32 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Action::Update {
-            names,
-            upstream,
-            rev,
-            sha256,
+            names, rev, sha256, ..
         } => {
             (edits, index) = update(&manifest, names, upstream, rev, sha256, load)?;
         }
+        Action::Unify { .. } => {
+            ensure!(
+                manifest.can_unify(),
+                "unify requires literal dependencies and override keys"
+            );
+            if manifest.has_registry() {
+                index = Some(load()?);
+            }
+        }
     }
-    let proposed = edit::apply(&src, edits)?;
+    let mut proposed = edit::apply(&src, edits)?;
+    if let Some(index) = &index {
+        let edited = Manifest::parse(&proposed)?;
+        if edited.can_unify() {
+            let pins = unify::plan(&edited, &index.records, upstream)?;
+            if !pins.is_empty() {
+                proposed = edit::apply(&proposed, edited.add_overrides(&pins)?)?;
+            }
+        } else {
+            eprintln!("Skipping automatic overrides for computed declarations.");
+        }
+    }
     if proposed == src {
         eprintln!("No dependency changes.");
         return Ok(());

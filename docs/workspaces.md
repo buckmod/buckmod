@@ -142,6 +142,7 @@ Choose the input you want to change. Run these commands in the project.
 | Buckmod CLI | Replace the [CLI launcher](cli.md#install-the-cli) and check `./buckmod --version`. |
 | Git entry in `deps` or `dev_deps` | Pass a full commit to `./buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `./buckmod outdated`. |
 | Literal registry versions | Inspect `./buckmod outdated` and preview `./buckmod update --dry-run`. For [four-part pins](cli.md#choose-a-registry-version), use `./buckmod update NAME --upstream` to allow an upstream upgrade. |
+| Conflicting registry requests | Preview [root overrides](cli.md#unify-version-requests) with `./buckmod unify --dry-run`. Add `--upstream` to consider conflicts across upstream releases. Review existing overrides separately. |
 | Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `./buckmod sync`. |
 
 The [editor](cli.md) resolves and checks accepted edits. After changing

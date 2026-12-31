@@ -25,6 +25,23 @@ pub type ReleaseRecords = BTreeMap<String, ReleaseRecord>;
 pub struct ReleaseRecord(serde_json::Map<String, Value>);
 
 impl ReleaseRecord {
+    /// Read public requirements only for releases reached by the editor.
+    pub fn dependencies(&self) -> Result<Vec<(&str, &str)>> {
+        let deps = self
+            .0
+            .get("deps")
+            .map(|v| v.as_object().context("expected a deps object"))
+            .transpose()?;
+        let mut requests = Vec::new();
+        for (alias, value) in deps.into_iter().flatten() {
+            let selector = value
+                .as_str()
+                .context("expected an exact dependency selector")?;
+            requests.push(selector.split_once('@').unwrap_or((alias, selector)));
+        }
+        Ok(requests)
+    }
+
     fn from_registry(entry: Value) -> Result<Self> {
         let Value::Object(mut fields) = entry else {
             bail!("expected a registry entry object")

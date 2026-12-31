@@ -388,11 +388,203 @@ class CliTest(Workspace):
         self.assertIn("org/base@2", self.run_mod("graph"))
         self.assertNotIn("base", self.manifest.read_text())
 
+    def test_unify_revisions_and_replay(self):
+        self.index(
+            {
+                "org/left@1": {"deps": {"old": "org/codec@1.2.3.2"}},
+                "org/right@1": {"deps": {"api": "org/codec@1.2.3.10"}},
+                "org/codec@1.2.3.2": {"deps": {"old": "org/obsolete@1"}},
+                "org/codec@1.2.3.10": {"deps": {"new": "org/leaf@1"}},
+                "org/codec@1.2.3.11": {},
+                "org/obsolete@1": {"deps": {"old": "org/leaf@2"}},
+                "org/leaf@1": {},
+                "org/leaf@2": {},
+                "other/codec@2": {},
+                "org/unrelated@1": {"deps": {"api": "org/codec@1.2.3.11"}},
+            }
+        )
+        original = module(
+            "app",
+            deps={"left": "org/left@1", "right": "org/right@1", "alt": "other/codec@2"},
+        )
+        self.manifest.write_text(original)
+        self.cli("sync", error="Version conflict")
+        self.requests.clear()
+        patch = self.cli("unify", "--offline", "--dry-run")
+        self.assertIn('overrides = {"org/codec": "1.2.3.10"}', patch)
+        self.assertEqual(self.manifest.read_text(), original)
+        self.assertFalse(self.lock.exists())
+        self.cli("unify", "--offline", "-y")
+        self.assertEqual(self.cli("unify", "--offline", "--dry-run"), "")
+        self.assertEqual(self.cli("update", "--offline", "--dry-run"), "")
+        graph = self.run_mod("graph")
+        self.assertIn("org/codec@1.2.3.10", graph)
+        self.assertIn("other/codec@2", graph)
+        self.assertIn("org/leaf@1", graph)
+        self.assertNotIn("org/obsolete", graph)
+        self.assertNotIn("1.2.3.11", graph)
+        self.assertIn("1.2.3.2", self.run_mod("explain", "org/codec"))
+        locked = self.lock.read_bytes()
+        self.assertIn(b"org/codec@1.2.3.2", locked.splitlines()[1])
+        self.run_mod("resolve")
+        self.run_mod("check")
+        self.assertEqual(self.lock.read_bytes(), locked)
+        self.assertEqual(self.requests, [])
+
+    def test_add_unifies_dev_and_public_requests_together(self):
+        self.index(
+            {
+                "org/log@1.2.3.1": {},
+                "org/log@1.2.3.2": {},
+                "org/log@1.2.3.9": {},
+                "org/tools@1": {"deps": {"tracing": "org/log@1.2.3.2"}},
+            }
+        )
+        self.cli("add", "org/log@1.2.3.1", "--as", "logger", "-y")
+        public = self.lock.read_bytes().splitlines()[1]
+        args = ["add", "org/tools", "--dev"]
+        self.requests.clear()
+        patch = self.cli(*args, "--dry-run")
+        self.assertEqual(self.requests, ["/latest.json"])
+        self.assertIn('dev_deps = {"tools": "org/tools@1"}', patch)
+        self.assertIn('overrides = {"org/log": "1.2.3.2"}', patch)
+        self.assertNotIn("tools", self.manifest.read_text())
+        self.cli(*args, "-y")
+        self.assertIn('"logger": "org/log@1.2.3.1"', self.manifest.read_text())
+        self.assertEqual(self.lock.read_bytes().splitlines()[1], public)
+        self.assertIn("org/log@1.2.3.2", self.run_mod("graph"))
+        self.cli("remove", "tools", "-y")
+        self.assertIn('"org/log": "1.2.3.2"', self.manifest.read_text())
+
+    def test_upstream_conflicts_require_opt_in(self):
+        self.index(
+            {
+                "org/left@1": {"deps": {"api": "org/codec@1.2.3.4"}},
+                "org/right@1": {"deps": {"api": "org/codec@1.2.3.4"}},
+                "org/right@2": {"deps": {"api": "org/codec@2.0.0.1"}},
+                "org/codec@1.2.3.4": {},
+                "org/codec@2.0.0.1": {},
+                "org/codec@3.0.0.1": {},
+            }
+        )
+        self.cli("add", "org/left", "-y")
+        self.cli("add", "org/right", "--dry-run", error="--upstream")
+        wanted = 'overrides = {"org/codec": "2.0.0.1"}'
+        self.assertIn(wanted, self.cli("add", "org/right", "--upstream", "--dry-run"))
+        self.cli("add", "org/right@1", "-y")
+        before = self.manifest.read_bytes(), self.lock.read_bytes()
+        self.cli("update", "right", "-y", error="--upstream")
+        self.assertEqual(before, (self.manifest.read_bytes(), self.lock.read_bytes()))
+        updated = before[0].decode().replace("org/right@1", "org/right@2")
+        self.manifest.write_text(updated)
+        self.cli("unify", "-y", error="--upstream")
+        self.assertIn(wanted, self.cli("unify", "--upstream", "--dry-run"))
+        self.assertIn(wanted, self.cli("update", "--upstream", "--dry-run"))
+        self.manifest.write_bytes(before[0])
+        self.cli("update", "right", "--upstream", "-y")
+        self.assertIn(wanted, self.manifest.read_text())
+        self.assertIn("org/right@2", self.manifest.read_text())
+        self.assertIn("org/codec@2.0.0.1", self.run_mod("graph"))
+
+    def test_update_keeps_root_policy_and_follows_its_dependencies(self):
+        self.index(
+            {
+                "org/lib@1": {"deps": {"api": "org/api@2"}},
+                "org/lib@2": {"deps": {"api": "org/api@2", "log": "org/log@1.0.0.2"}},
+                "org/api@1": {"deps": {"log": "org/log@1.0.0.1"}},
+                "org/api@2": {},
+                "org/log@1.0.0.1": {},
+                "org/log@1.0.0.2": {},
+            }
+        )
+        self.manifest.write_text(
+            'module(\n    "app",\n    deps = {"lib": "org/lib@1"},\n'
+            '    overrides = {\n        "org/api": "1"  # keep\n    },\n)\n'
+        )
+        self.cli("sync")
+        self.cli("update", "-y")
+        self.assertIn(
+            '        "org/api": "1",  # keep\n        "org/log": "1.0.0.2",\n',
+            self.manifest.read_text(),
+        )
+        self.assertIn("org/api@1", self.run_mod("graph"))
+        self.assertIn("org/log@1.0.0.2", self.run_mod("graph"))
+        self.assertEqual(self.cli("unify", "--upstream", "--dry-run"), "")
+
+    def test_unify_rejects_non_numeric_requests_and_opaque_policy(self):
+        self.index({"org/api@nightly": {}, "org/api@1.2.3.1": {}})
+        src = 'module("app", deps={"a": "org/api@nightly", "b": "org/api@1.2.3.1"})\n'
+        self.manifest.write_text(src)
+        self.cli("unify", "--upstream", "-y", error="non-numeric")
+        self.assertEqual(self.manifest.read_text(), src)
+        self.assertFalse(self.lock.exists())
+        policy = 'policy = {"org/api": "nightly"}\n'
+        self.manifest.write_text(policy + src.replace(")", ", overrides=policy)"))
+        self.cli("unify", "--dry-run", error="literal")
+        self.cli("sync")
+        self.assertIn("org/api@nightly", self.run_mod("graph"))
+
+    def test_unify_respects_sources_and_checkout(self):
+        self.index(
+            {
+                "org/a@1": {"deps": {"api": "org/api@1.0.0.1"}},
+                "org/b@1": {"deps": {"api": "org/api@1.0.0.2"}},
+                "org/api@1.0.0.1": {},
+                "org/api@1.0.0.2": {},
+            }
+        )
+        (self.root / "vendor").mkdir()
+        local(self.root / "vendor", "api", version="1.0.0.1")
+        src = (
+            'module("app", deps={"a": "org/a@1", "b": "org/b@1"}, '
+            'overrides={"org/api": local("vendor")})\n'
+        )
+        self.manifest.write_text(src)
+        self.cli("sync")
+        self.assertEqual(self.cli("unify", "--dry-run"), "")
+        self.manifest.write_text(src.replace("local(", "checkout("))
+        self.cli("unify", "--upstream", "-y", error="checkout")
+        self.assertIn('checkout("vendor")', self.manifest.read_text())
+        self.manifest.write_text(
+            'module("app", deps={"a": "org/a@1", "b": "org/b@1", '
+            '"lib": local("vendor", package="org/api")})\n'
+        )
+        self.assertEqual(self.cli("unify", "--dry-run"), "")
+
+    def test_unify_cycles_and_failed_resolution(self):
+        self.index(
+            {
+                "org/api@1.0.0.1": {"deps": {"api": "org/api@1.0.0.2"}},
+                "org/api@1.0.0.2": {},
+            }
+        )
+        self.manifest.write_text(module("app", deps={"api": "org/api@1.0.0.1"}))
+        self.cli("unify", "--dry-run", error="cycles")
+        self.assertFalse(self.lock.exists())
+
+        # The proposed revision unifies, but the new release creates a cycle.
+        self.index(
+            {
+                "org/left@1": {"deps": {"api": "org/api@1.0.0.1"}},
+                "org/right@1": {"deps": {"api": "org/api@1.0.0.2"}},
+                "org/api@1.0.0.1": {},
+                "org/api@1.0.0.2": {"deps": {"left": "org/left@1"}},
+            }
+        )
+        self.manifest.write_text(module("app", deps={"left": "org/left@1"}))
+        self.cli("sync")
+        before = self.manifest.read_bytes(), self.lock.read_bytes()
+        self.assertIn("overrides", self.cli("add", "org/right", "--dry-run"))
+        self.cli("add", "org/right", "-y", error="mod resolve failed")
+        self.assertEqual(before, (self.manifest.read_bytes(), self.lock.read_bytes()))
+        self.run_mod("check")
+
     def test_sources(self):
         lib = self.root / "vendor/lib"
         lib.mkdir(parents=True)
         local(lib, "lib")
         self.cli("add", "lib", "--path", "vendor/lib", "-y")
+        self.assertEqual(self.cli("unify", "--dry-run"), "")
         self.cli("remove", "lib", "-y")
         archive = self.archive("lib", {LOCK: record("lib")})
         self.cli(
@@ -491,6 +683,7 @@ class CliTest(Workspace):
             added, ['+    deps = {"log": versions["log"], "fmt": "org/fmt@2"},']
         )
         self.cli("remove", "log", "-y", error="computed")
+        self.cli("unify", "--dry-run", error="literal")
         self.cli("update", "cxx", "-y", error="unknown direct dependency")
         self.assertEqual(self.manifest.read_text(), original)
         self.assertFalse(self.lock.exists())

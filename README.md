@@ -1,8 +1,8 @@
 # Buckmod
 
 This repository provides the `buckmod` CLI, the [registry publisher](docs/registry.md)
-and a [GitHub Action](publish/action.yml). Use the CLI to edit direct
-dependencies and import exact releases from a registry.
+and a [GitHub Action](publish/action.yml). Use the CLI to edit dependencies,
+unify conflicting requests and import exact releases from a registry.
 
 The [Buck2 fork](https://github.com/buckmod/buck2/tree/buckmod/buckmod)
 owns the resolver. Its native `buck2 mod` commands read `MODULE.bzl` and
@@ -50,6 +50,7 @@ Commit the answers file, both launchers, configuration, manifest and
 | [Find public targets and workspace bindings](docs/resolution.md#inspect-a-package-interface) | `./buck2 mod inspect NAME` |
 | Refresh a lock after editing Git or local dependencies | `./buck2 mod resolve` followed by `./buck2 mod check` |
 | Import missing [registry records](docs/workspaces.md#select-a-registry) after a manual edit | `./buckmod sync` |
+| Preview [version unification](docs/cli.md#unify-version-requests) for a dependency graph | `./buckmod unify --dry-run` |
 | Inspect compiler and runtime choices in the starter | `./buck2 bxl explain -- --target root//app:app` |
 
 Use `./buck2 mod check` to compare current inputs with the lock. Inspection
@@ -67,7 +68,7 @@ To share a library, give its module a unique name and declare the
 Check the public target from another workspace. A successful lock
 check alone cannot identify missing imports in a library's `PACKAGE`.
 
-## Edit direct dependencies
+## Edit dependencies
 
 Run these commands from the generated project root. In another workspace,
 [install the CLI launcher](docs/cli.md#install-the-cli) next to `./buck2`
@@ -87,6 +88,14 @@ Use `add`, `remove` or `update` to change direct dependencies. For
 [four-part pins](docs/cli.md#choose-a-registry-version) such as `12.2.1.1`,
 `./buckmod update` advances the packaging revision. To preview an upstream
 upgrade for one package, run `./buckmod update NAME --upstream --dry-run`.
+
+When two packages request different revisions of the same upstream
+release, `unify` proposes the highest revision they actually request in
+the root's `overrides`. Registry edits with `add` and `update` include the
+same proposals in their diff. Use `--upstream` to allow conflicts across
+upstream releases. Review the [selection policy](docs/cli.md#unify-version-requests)
+and test the combination before committing it.
+
 Git dependencies appear as `pinned`.
 To move one, supply its new commit with
 `./buckmod update cxx_rules --rev "$COMMIT" --dry-run`.

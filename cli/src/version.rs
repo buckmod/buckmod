@@ -1,4 +1,7 @@
-//! Numeric versions guide direct edits. The resolver always receives exact strings.
+//! Numeric versions guide manifest edits. The resolver always receives exact strings.
+
+use anyhow::{Result, bail, ensure};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn numeric(text: &str) -> Option<[u64; 4]> {
     let mut parts = [0; 4];
@@ -17,6 +20,28 @@ fn releases<'a>(versions: &[&'a str]) -> impl Iterator<Item = ([u64; 4], &'a str
 
 pub fn latest<'a>(versions: &[&'a str]) -> Option<&'a str> {
     releases(versions).max().map(|(_, s)| s)
+}
+
+/// Pick the greatest exact request. Every competing version must be comparable.
+pub fn unify<'a>(versions: &BTreeSet<&'a str>, upstream: bool) -> Result<&'a str> {
+    let mut requests = BTreeMap::new();
+    for &version in versions {
+        let Some(parts) = numeric(version) else {
+            bail!("set a manual override for non-numeric version {version:?}");
+        };
+        if let Some(spelling) = requests.insert(parts, version) {
+            bail!("{spelling} and {version} compare equal. Set an explicit override");
+        }
+    }
+    let (highest, &winner) = requests.last_key_value().expect("conflicting requests");
+    ensure!(
+        upstream
+            || requests
+                .iter()
+                .all(|(n, v)| n[..3] == highest[..3] && v.matches('.').count() == 3),
+        "automatic unification requires four-part pins with the same upstream version. Review with --upstream or set an explicit override"
+    );
+    Ok(winner)
 }
 
 #[derive(Default)]
@@ -63,6 +88,25 @@ pub fn candidates<'a>(current: &str, versions: &[&'a str]) -> Candidates<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unify_only_comparable_requests() {
+        for (a, b, winner, requires_upstream) in [
+            ("12.2.1.9", "12.2.1.10", "12.2.1.10", false),
+            ("2025.11.5.3", "2025.11.5.1", "2025.11.5.3", false),
+            ("2025.11.5.3", "2026.1.1.1", "2026.1.1.1", true),
+            ("1.2.3.99", "1.2.4.1", "1.2.4.1", true),
+            ("1.2.3", "1.2.3.1", "1.2.3.1", true),
+            ("2", "10", "10", true),
+        ] {
+            let requests = BTreeSet::from([a, b]);
+            assert_eq!(unify(&requests, true).unwrap(), winner);
+            assert_eq!(unify(&requests, false).is_err(), requires_upstream);
+        }
+        for version in ["1.0", "1.0.0.0", "1-rc1", "01.2.3.4", "1.2.3.4.5"] {
+            assert!(unify(&BTreeSet::from(["1", version]), true).is_err());
+        }
+    }
 
     #[test]
     fn numeric_order_preserves_catalog_spelling() {

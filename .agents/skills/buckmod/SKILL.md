@@ -1,6 +1,6 @@
 ---
 name: buckmod
-description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependencies, verify modules.lock, debug scoped cell mappings, and import and replay exact release records. Use for workspace questions, Git pins, registry sync, and add, remove, update or outdated with the optional Rust CLI. Use buck2-cpp for C++ module compilation and editor diagnostics.
+description: Set up Buck2 workspaces with Buckmod, resolve MODULE.bzl dependencies, verify modules.lock, debug scoped cell mappings, and import and replay exact release records. Use for workspace questions, Git pins, registry sync, MVS and add, remove, update, unify or outdated with the optional Rust CLI. Use buck2-cpp for C++ module compilation and editor diagnostics.
 ---
 
 # Buckmod workspaces
@@ -64,7 +64,18 @@ Confirm interactively or use `--yes` for an authorized scripted edit.
 The client resolves and verifies accepted edits. Check the resulting
 manifest and lock diff together.
 
-Edit computed pins and overrides at their
+For version conflicts, check `./buckmod unify --help` and preview
+[minimal version selection](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#unify-version-requests)
+with `./buckmod unify --dry-run`. The CLI proposes root `overrides` at
+the highest requested revision of each upstream release. Registry `add`
+and `update` include this step in their diff. Default unification requires
+four-part requests with matching first three components. Use `--upstream`
+only after reviewing compatibility across upstream versions. On `update`
+it also affects direct upgrades. Keep existing overrides under manual
+control. Check the effective selection with `./buck2 mod explain OWNER/NAME`
+and test the consumer. Remove obsolete overrides by hand.
+
+Edit computed pins and source conflicts at their
 definitions, then regenerate the lock. Use `./buckmod sync` to supply missing
 registry records. Commit the manifest and lock together.
 

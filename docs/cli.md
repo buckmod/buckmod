@@ -1,4 +1,4 @@
-# Edit direct dependencies
+# Edit dependencies and root overrides
 
 Run `./buckmod` from the directory containing `MODULE.bzl`. To manage
 another project with that launcher, pass `-C DIR`. The CLI edits the
@@ -41,6 +41,8 @@ and extract the `buckmod` executable. The Linux builds link musl statically.
 To build from source, run `cargo build --release --locked --manifest-path cli/Cargo.toml`
 from a Buckmod checkout with stable Rust, a C compiler and CMake. The
 binary is `cli/target/release/buckmod`.
+Check `./buckmod unify --help` for version unification. If the pinned
+launcher lacks this command, use the binary built from this checkout.
 
 ## Inspect dependencies
 
@@ -55,7 +57,7 @@ with no dependency changes, use `./buck2 mod check` directly.
 
 ## Review or apply an edit
 
-By default, `add`, `remove` and `update` show a unified diff of
+By default, `add`, `remove`, `update` and `unify` show a unified diff of
 `MODULE.bzl` and ask for confirmation. Answer `y` or `yes` to proceed.
 Press Enter to cancel. Scripts must choose an explicit mode.
 
@@ -66,7 +68,8 @@ Press Enter to cancel. Scripts must choose an explicit mode.
 | `-y` or `--yes` | Apply directly and verify the lock |
 
 A preview can refresh the registry cache. It leaves project files alone.
-Graph conflicts appear during resolution. To inspect the resulting graph
+The CLI can detect conflicts in literal registry requests during preview.
+Buck2 checks the full graph after confirmation. To inspect the resulting graph
 and review both files after applying an edit, run these commands.
 
 ```sh
@@ -160,6 +163,59 @@ can cross major versions. Preview the combined diff with `--dry-run`.
 Check `./buckmod update --help` for `--upstream` before relying on this
 policy. Upgrade the [CLI launcher](#install-the-cli) if the flag is missing.
 
+### Unify version requests
+
+Two libraries can require different packaging revisions of one upstream
+release. Run `./buckmod unify --dry-run` to preview the smallest version
+that meets both requests. The CLI implements minimal version selection
+(MVS) by choosing the highest **requested** version of each conflicting
+package. For example, if `acme/client@1` requires `acme/fmt@12.2.1.2` and
+`acme/server@1` requires `acme/fmt@12.2.1.10`, revision 10 wins even when
+the catalog already offers revision 11.
+
+```python
+module(
+    "app",
+    deps = {"client": "acme/client@1", "server": "acme/server@1"},
+    overrides = {"acme/fmt": "12.2.1.10"},
+)
+```
+
+| Command | Direct pins | Conflicts eligible for a root override |
+| --- | --- | --- |
+| `./buckmod unify` | Keep all declarations | Four-part versions sharing the first three components |
+| `./buckmod unify --upstream` | Keep all declarations | Numeric versions, including different upstream releases |
+| `./buckmod add acme/server@1` | Add the requested pin | Same policy as `unify` |
+| `./buckmod update client` | Update the selected direct pin | Same policy as `unify` |
+
+Pass `--upstream` to Registry `add` or `update` to allow the wider policy
+across the resulting graph. For `update`, the flag also permits upstream
+upgrades of the named direct pins. A direct pin stays exact even if a root
+override changes the effective version. Non-numeric conflicts and distinct
+spellings that compare equal, such as `1` and `1.0`, require a manual choice.
+Check source and ABI compatibility in the consuming project.
+
+The CLI starts at the proposed root's `deps` and `dev_deps`, follows public
+`deps` in one verified registry index and groups requests by package
+identity across aliases. It follows selected versions again until the
+choices stabilize. Requests unique to discarded branches drop out. A
+conflict that remains outside the policy stops the edit before any write.
+Direct edits and overrides share one diff, confirmation and rollback.
+
+Existing overrides always win. An exact override supplies the selected
+release's dependencies. A `checkout` keeps the original requests. Direct
+sources and computed override values stay under Buck2's control. The CLI
+cannot inspect dependencies available only in source locks or withdrawn
+records missing from the index. Buck2 verifies these inputs on acceptance.
+With computed direct pins or override keys, `unify` requires a manual edit
+and Registry `add` and `update` skip automatic unification.
+
+Review the result with `./buck2 mod explain acme/fmt`. The new override
+is ordinary root policy. The public lock still records the original
+requirements for downstream consumers. When a later change makes an
+override unnecessary, remove it by hand. Buck2 rejects unused overrides.
+`sync` imports exact records and leaves these decisions untouched.
+
 ### Read the update report
 
 `./buckmod outdated` compares each direct pin with the selected catalog.
@@ -213,14 +269,14 @@ registry discovery. Each source must supply its own Buckmod lock.
 ## Editable Starlark
 
 The editor uses `starlark_syntax` to locate the final `module(...)` call
-and its literal `deps` and `dev_deps` dictionaries. It edits source spans
+and its literal `deps`, `dev_deps` and `overrides` dictionaries. It edits source spans
 and parses the result again. Source constructors are predeclared in
 [the manifest environment](resolution.md#root-declaration).
 
 Keep keys literal and unique across both groups. Computed values such as
 `versions["log"]` are reported as manual and skipped by bulk updates.
 Computed dictionaries and unpacked arguments require a manual edit.
-For shared bindings, overrides and launcher updates, follow
+For shared bindings, existing overrides and launcher updates, follow
 [workspace updates](workspaces.md#update-a-project).
 
 ## Test the client

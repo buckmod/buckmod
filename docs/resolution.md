@@ -175,6 +175,11 @@ release's edges. For a source cell use `local(...)` to read its own edges.
 
 ## Selection
 
+Before resolving, the [Buckmod CLI](cli.md#unify-version-requests) can
+propose exact root overrides for conflicting registry versions. The root
+records accepted choices in `MODULE.bzl`. Buck2 follows the same selection
+rules for every override, including those entered by hand.
+
 1. Start with the root requirements. Follow the selected records' normal
    dependencies, applying root overrides before looking up each record.
    Conflicting requests identify both callers. Cycles report a closed path.

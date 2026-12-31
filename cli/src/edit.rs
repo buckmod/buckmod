@@ -30,9 +30,16 @@ pub struct Entry {
     span: Range<usize>,
 }
 
+pub enum Override {
+    Version(String),
+    Checkout,
+    Opaque,
+}
+
 pub struct Manifest<'a> {
     src: &'a str,
     pub entries: BTreeMap<String, Entry>,
+    pub overrides: Option<BTreeMap<String, Override>>,
     groups: BTreeMap<&'static str, Range<usize>>,
     call: Range<usize>,
     comments: Vec<Range<usize>>,
@@ -47,6 +54,32 @@ fn literal(e: &AstExpr) -> Option<&str> {
         Expr::Literal(AstLiteral::String(s)) => Some(&s.node),
         _ => None,
     }
+}
+
+fn overrides(expr: &AstExpr) -> Result<Option<BTreeMap<String, Override>>> {
+    let Expr::Dict(items) = &expr.node else {
+        return Ok(None);
+    };
+    let mut pins = BTreeMap::new();
+    for (key, value) in items {
+        let Some(name) = literal(key) else {
+            return Ok(None);
+        };
+        let pin = if let Some(version) = literal(value) {
+            Override::Version(version.to_owned())
+        } else if matches!(&value.node, Expr::Call(c, _)
+            if matches!(&c.node, Expr::Identifier(i) if i.node.ident == "checkout"))
+        {
+            Override::Checkout
+        } else {
+            Override::Opaque
+        };
+        ensure!(
+            pins.insert(name.to_owned(), pin).is_none(),
+            "duplicate override {name}"
+        );
+    }
+    Ok(Some(pins))
 }
 
 fn pin(name: &str, expr: &AstExpr) -> Option<Pin> {
@@ -134,6 +167,7 @@ impl<'a> Manifest<'a> {
         );
         let mut entries = BTreeMap::new();
         let mut groups = BTreeMap::new();
+        let mut root_pins = Some(BTreeMap::new());
         for arg in &args.args {
             ensure!(
                 !matches!(arg.node, Argument::KwArgs(_) | Argument::Args(_)),
@@ -145,6 +179,14 @@ impl<'a> Manifest<'a> {
             let group = match k.node.as_str() {
                 "deps" => "deps",
                 "dev_deps" => "dev_deps",
+                "overrides" => {
+                    ensure!(
+                        groups.insert("overrides", range(v.span)).is_none(),
+                        "duplicate overrides"
+                    );
+                    root_pins = overrides(v)?;
+                    continue;
+                }
                 _ => continue,
             };
             let Expr::Dict(items) = &v.node else {
@@ -170,10 +212,26 @@ impl<'a> Manifest<'a> {
         Ok(Self {
             src,
             entries,
+            overrides: root_pins,
             groups,
             call: range(expr.span),
             comments: ast.comments().iter().copied().map(range).collect(),
         })
+    }
+
+    // Computed selectors can hide a source pin for any package identity.
+    pub fn can_unify(&self) -> bool {
+        self.overrides.is_some()
+            && !self
+                .entries
+                .values()
+                .any(|e| matches!(e.pin, Pin::Computed))
+    }
+
+    pub fn has_registry(&self) -> bool {
+        self.entries
+            .values()
+            .any(|e| matches!(e.pin, Pin::Registry { .. }))
     }
 
     pub fn find(&self, key: &str) -> Result<(&str, &Entry)> {
@@ -216,11 +274,41 @@ impl<'a> Manifest<'a> {
             !self.entries.contains_key(name),
             "{name} already exists, use update"
         );
-        let mut edits = vec![];
         let item = format!("\"{name}\": {value}");
-        let (scope, item) = match self.groups.get(group) {
-            Some(dict) => (dict, item),
-            None => (&self.call, format!("{group} = {{{item}}}")),
+        self.append(group, &[item])
+    }
+
+    pub fn add_overrides(&self, pins: &BTreeMap<&str, &str>) -> Result<Vec<Edit>> {
+        if pins.is_empty() {
+            return Ok(vec![]);
+        }
+        let existing = self
+            .overrides
+            .as_ref()
+            .context("edit computed overrides by hand")?;
+        let mut items = Vec::new();
+        for (&name, &version) in pins {
+            ensure!(!existing.contains_key(name), "existing override for {name}");
+            items.push(format!(
+                "{}: {}",
+                serde_json::to_string(name)?,
+                serde_json::to_string(version)?
+            ));
+        }
+        self.append("overrides", &items)
+    }
+
+    fn append(&self, group: &str, items: &[String]) -> Result<Vec<Edit>> {
+        let mut edits = vec![];
+        let dict = self.groups.get(group);
+        let scope = dict.unwrap_or(&self.call);
+        let render = |sep: &str| {
+            let body = items.join(sep);
+            if dict.is_some() {
+                body
+            } else {
+                format!("{group} = {{{body}}}")
+            }
         };
         let close = scope.end - 1;
         let body = &self.src[scope.clone()];
@@ -257,6 +345,13 @@ impl<'a> Manifest<'a> {
             if comma {
                 edits.push((pos..pos, ",".into()));
             }
+            let item = if dict.is_none() && items.len() > 1 {
+                let nested = format!("{prefix}    ");
+                let body = items.join(&format!(",{nl}{nested}"));
+                format!("{group} = {{{nl}{nested}{body},{nl}{prefix}}}")
+            } else {
+                render(&format!(",{nl}{prefix}"))
+            };
             edits.push((line..line, format!("{prefix}{item},{nl}")));
         } else {
             let sep = if last.is_empty() {
@@ -266,7 +361,7 @@ impl<'a> Manifest<'a> {
             } else {
                 " "
             };
-            edits.push((pos..pos, format!("{sep}{item}")));
+            edits.push((pos..pos, format!("{sep}{}", render(", "))));
         }
         Ok(edits)
     }
@@ -374,5 +469,23 @@ mod tests {
         ] {
             assert!(Manifest::parse(&format!("module('app', {arg})")).is_err());
         }
+    }
+
+    #[test]
+    fn append_multiple_pins_preserves_comments_and_newlines() {
+        let src = "module(\r\n    'lib'  # keep\r\n)\r\n";
+        let m = Manifest::parse(src).unwrap();
+        let pins = BTreeMap::from([("org/z", "2"), ("org/a", "1")]);
+        let updated = apply(src, m.add_overrides(&pins).unwrap()).unwrap();
+        assert_eq!(
+            updated,
+            concat!(
+                "module(\r\n    'lib',  # keep\r\n",
+                "    overrides = {\r\n        \"org/a\": \"1\",\r\n        \"org/z\": \"2\",\r\n    },\r\n)\r\n"
+            )
+        );
+        let m = Manifest::parse(&updated).unwrap();
+        assert!(m.add_overrides(&pins).is_err());
+        assert!(m.entries.is_empty());
     }
 }
