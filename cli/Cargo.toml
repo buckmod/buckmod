@@ -1,9 +1,9 @@
 [package]
 name = "buckmod"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
-description = "Edit direct dependencies in a Buckmod workspace"
+description = "Manage dependencies and root overrides in a Buckmod workspace"
 
 [dependencies]
 anyhow = "1"

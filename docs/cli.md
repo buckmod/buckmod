@@ -17,7 +17,7 @@ To add it to another project, download the launcher next to `./buck2`
 and commit it with its executable bit.
 
 ```sh
-tag=v0.1.0
+tag=v0.2.0
 curl -fsSL "https://github.com/buckmod/buckmod/releases/download/$tag/buckmod" -o buckmod
 chmod +x buckmod
 ./buckmod --version
