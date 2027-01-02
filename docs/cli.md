@@ -1,289 +1,300 @@
-# Edit dependencies and root overrides
+# Buckmod CLI Reference
 
-Run `./buckmod` from the directory containing `MODULE.bzl`. To manage
-another project with that launcher, pass `-C DIR`. The CLI edits the
-root declaration. The selected project's `./buck2` supplies the resolver
-that generates `.buckconfig.d/modules.lock`.
+The `buckmod` CLI manages `MODULE.bzl` in a workspace root and imports package metadata from an HTTP Registry.
+
+**Division of responsibilities:**
+* **`./buckmod`** discovers versions in a Registry, edits literal declarations (`deps`, `dev_deps`, and `overrides`) in `MODULE.bzl`, computes Minimal Version Selection (MVS) overrides for conflicting Registry versions, and hands exact release records to Buck2.
+* **`./buck2`** (from the [`buckmod/buck2` fork](buck2-fork.md)) evaluates `MODULE.bzl`, validates the full dependency graph, fetches external cells, and atomically writes `.buckconfig.d/modules.lock`.
+
+Run `./buckmod` from the directory containing `MODULE.bzl`, or pass `-C <DIR>` to operate on another workspace.
+
+---
 
 ## Install the CLI
 
-The [C++ starter](workspaces.md#create-a-workspace) includes `./buckmod`
-for both Registry and Git projects. Run `./buckmod --version` to check
-the CLI pinned by the project. DotSlash fetches it on first use.
+Projects created from [`buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter) already include an executable `./buckmod` [DotSlash](https://dotslash-cli.com/docs/installation/) launcher in the workspace root (for both Registry and Git workspaces). DotSlash downloads, verifies, and caches the matching platform binary on first run.
 
-Each [GitHub Release](https://github.com/buckmod/buckmod/releases) includes
-a `buckmod` launcher for [DotSlash](https://dotslash-cli.com/docs/installation/).
-To add it to another project, download the launcher next to `./buck2`
-and commit it with its executable bit.
+### Add or Upgrade the DotSlash Launcher
+
+To install `./buckmod` in an existing workspace—or upgrade it independently of `./buck2` and `modules.lock`—download the `buckmod` launcher from a [GitHub Release](https://github.com/buckmod/buckmod/releases) and commit it with its executable bit set:
 
 ```sh
 tag=v0.2.0
 curl -fsSL "https://github.com/buckmod/buckmod/releases/download/$tag/buckmod" -o buckmod
 chmod +x buckmod
 ./buckmod --version
-./buckmod outdated --json
 ```
 
-DotSlash verifies the platform archive against the launcher's SHA-256
-digest and caches the executable. Replace the launcher to update the CLI.
-The CLI pin can change independently of the Buck2 launcher and project lock.
+### Standalone Archives and Building from Source
 
-For a standalone installation, download the matching archive and
-`SHA256SUMS` from the same release. Check the archive's SHA-256 digest
-and extract the `buckmod` executable. The Linux builds link musl statically.
+Each release also publishes standalone tarballs alongside `SHA256SUMS` (Linux binaries are statically linked against musl):
 
-| Platform | Archive |
+| Platform | Release Archive |
 | --- | --- |
 | Linux x86_64 | `buckmod-x86_64-unknown-linux-musl.tar.gz` |
 | Linux ARM64 | `buckmod-aarch64-unknown-linux-musl.tar.gz` |
 | macOS ARM64 | `buckmod-aarch64-apple-darwin.tar.gz` |
 
-To build from source, run `cargo build --release --locked --manifest-path cli/Cargo.toml`
-from a Buckmod checkout with stable Rust, a C compiler and CMake. The
-binary is `cli/target/release/buckmod`.
-Check `./buckmod unify --help` for version unification. If the pinned
-launcher lacks this command, use the binary built from this checkout.
-
-## Inspect dependencies
-
-The [C++ starter](workspaces.md#create-a-workspace) uses literal Registry
-versions by default. Run `./buckmod outdated --json` to inspect them and
-`./buckmod update --dry-run` to preview changes. Projects generated with
-`--data dependency_source=git` show pinned commits. Git and archive pins
-need an explicit replacement. Bulk `update` considers literal registry
-versions only. For computed values such as `versions["rules_cpp_toolchain"]`,
-edit the binding in `MODULE.bzl` and run `./buckmod sync`. For an existing checkout
-with no dependency changes, use `./buck2 mod check` directly.
-
-## Review or apply an edit
-
-By default, `add`, `remove`, `update` and `unify` show a unified diff of
-`MODULE.bzl` and ask for confirmation. Answer `y` or `yes` to proceed.
-Press Enter to cancel. Scripts must choose an explicit mode.
-
-| Mode | Result |
-| --- | --- |
-| Default in a terminal | Review the declaration diff, then accept or cancel |
-| `--dry-run` | Write the diff to stdout and stop before resolution |
-| `-y` or `--yes` | Apply directly and verify the lock |
-
-A preview can refresh the registry cache. It leaves project files alone.
-The CLI can detect conflicts in literal registry requests during preview.
-Buck2 checks the full graph after confirmation. To inspect the resulting graph
-and review both files after applying an edit, run these commands.
+To build the CLI from a `buckmod` checkout (requires stable Rust, a C compiler, and CMake):
 
 ```sh
-./buck2 mod graph
-git diff -- MODULE.bzl .buckconfig.d/modules.lock
+cargo build --release --locked --manifest-path cli/Cargo.toml
+# Binary output: cli/target/release/buckmod
 ```
 
-On acceptance, the CLI checks for concurrent changes, replaces the manifest,
-runs `./buck2 mod resolve` and then runs `./buck2 mod check`. It uses the
-project's `./buck2` launcher when present, then `BUCK2` or `buck2` on
-`PATH`. Use a trusted checkout. These commands run project code.
+---
 
-Keep builds and other editors idle during this step. The CLI serializes its
-own writes and restores its edits on a resolver or verification error.
-It preserves concurrent edits it detects. Each file is replaced atomically.
-If the process is killed between writes, inspect the manifest and run
-`./buck2 mod check` before building. Commit the declaration and lock together.
+## Global Options and Confirmation Modes
 
-## Registry packages
+All subcommands accept these global flags:
 
-The following examples use an illustrative `acme` registry namespace.
-The local dependency name defaults to the package's last segment. Use
-`--as` to choose an alias and `--dev` to add the package to `dev_deps`.
-The same package can appear in another project’s public `deps`.
+| Flag | Environment / Default | Description |
+| --- | --- | --- |
+| `-C, --project <DIR>` | `.` | Workspace root containing `MODULE.bzl`. |
+| `--registry <URL>` | `BUCKMOD_REGISTRY` (`https://registry.buckmod.dev`) | Base URL of the HTTP Registry (HTTPS, or `http://127.0.0.1` / `localhost` for local testing). |
+| `--offline` | `false` | Reuse the locally cached Registry snapshot (`$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or `~/.cache/buckmod`). Buck2 may still fetch uncached external source cells during resolution. |
+| `--dry-run` | `false` | Print the unified diff of `MODULE.bzl` to stdout and exit before running Buck2 (not applicable to `sync`). |
+| `-y, --yes` | `false` | Apply `MODULE.bzl` edits without prompting, then run `buck2 mod resolve` and `buck2 mod check`. Cannot be combined with `--dry-run`. |
+
+### Safe Editing Workflow
+
+1. **Interactive review (default):** `add`, `remove`, `update`, and `unify` print a unified diff of `MODULE.bzl` and prompt for confirmation (`y` / `yes` to apply; Enter to cancel). Non-interactive scripts must pass either `--dry-run` or `--yes`.
+2. **Atomic resolution and rollback:** Once confirmed, the CLI checks that `MODULE.bzl` has not changed concurrently, writes the updated manifest atomically, invokes the workspace's `./buck2` launcher (falling back to `$BUCK2` or `buck2` on `PATH`) to run `mod resolve` and `mod check`, and automatically restores the previous `MODULE.bzl` if Buck2 rejects the graph.
+3. **Commit together:** Keep builds and other manifest edits idle while running `./buckmod`, then review and commit `MODULE.bzl` and `.buckconfig.d/modules.lock` in the same commit:
+
+   ```sh
+   ./buck2 mod graph
+   git diff -- MODULE.bzl .buckconfig.d/modules.lock
+   ```
+
+---
+
+## Commands Overview
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`add`](#add-dependencies-buckmod-add) | Add a Registry package (latest numeric or exact `@VERSION`), Git commit, HTTP archive, or local directory to `deps` or `dev_deps`. |
+| [`remove`](#remove-dependencies-buckmod-remove) | Remove one or more direct dependencies by local alias or unique package identity. |
+| [`outdated`](#inspect-available-updates-buckmod-outdated) | Compare direct dependencies against the Registry catalog (table or `--json`). |
+| [`update`](#update-dependencies-buckmod-update) | Upgrade direct Registry dependencies (or update a single Git `--rev` / archive `--sha256`). |
+| [`unify`](#unify-version-requests) | Resolve conflicting transitive Registry requests by adding Minimal Version Selection (MVS) entries to root `overrides`. |
+| [`sync`](#import-records-after-manual-edits-buckmod-sync) | Import missing Registry release records into `modules.lock` without editing `MODULE.bzl`. |
+
+---
+
+## Command Guide
+
+### Add Dependencies (`buckmod add`)
+
+#### Registry Packages
+
+By default, `buckmod add` adds an entry to `deps` using the package's last segment as the local alias (for example, `buckmod/re2` gets alias `re2`, addressable as `re2//...` in `BUCK` files). Use `--as <ALIAS>` to pick a custom local alias and `--dev` to place the dependency in `dev_deps`:
 
 ```sh
-./buckmod add acme/log@1.2.0 --as logging
-./buckmod add acme/harness --dev --dry-run
-./buckmod add acme/harness --dev --yes
+# Pin the highest numeric release of buckmod/re2 under alias "re2" in deps
+./buckmod add buckmod/re2
+
+# Pin an exact version under custom alias "regex"
+./buckmod add buckmod/re2@2026.12.8.1 --as regex
+
+# Preview adding a development-only dependency, then apply non-interactively
+./buckmod add buckmod/cpp_devtools --dev --dry-run
+./buckmod add buckmod/cpp_devtools --dev --yes
+```
+
+Always write complete `owner/package@version` selectors for namespaced Registry packages, even when two packages belong to the same owner.
+
+#### Git, HTTP Archive, and Local Directory Sources
+
+`buckmod add` can also write `git(...)`, `archive(...)`, and `local(...)` entries directly without querying the Registry. Each source tree must contain its own committed `.buckconfig.d/modules.lock`:
+
+```sh
+# Git repository (requires full 40-char SHA-1 or 64-char SHA-256 lowercase commit hash)
+./buckmod add acme/log --git https://github.com/acme/log.git --rev "$COMMIT"
+
+# HTTP tarball (.tar, .tar.gz, or .tar.zst with 64-char lowercase SHA-256)
+./buckmod add acme/fmt --archive "$URL" --sha256 "$SHA256" --strip-prefix fmt-12.1.1
+
+# Workspace-relative local directory
+./buckmod add harness --path vendor/harness --dev
+
+# Bind a local checkout to a qualified package identity under a custom alias
+# Writes: "logging": local("vendor/log", package = "acme/log")
+./buckmod add acme/log --path vendor/log --as logging
+```
+
+---
+
+### Remove Dependencies (`buckmod remove`)
+
+Pass one or more local aliases or unique package identities to remove them from `deps` or `dev_deps`:
+
+```sh
+./buckmod remove harness
+./buckmod remove buckmod/re2
+```
+
+Removing a direct dependency only deletes the root's direct edge; if another direct dependency still requires that package transitively, it stays in `modules.lock` as a transitive cell.
+
+---
+
+### Inspect Available Updates (`buckmod outdated`)
+
+Compare every direct entry in `deps` and `dev_deps` against the Registry:
+
+```sh
 ./buckmod outdated
 ./buckmod outdated --json
-./buckmod update logging harness --dry-run
-./buckmod update logging@1.3.0 harness@2.0.0
-./buckmod remove harness
 ```
 
-A name in `remove` or `update` can be a local key or a unique package
-identity. Removing a direct edge leaves other requests for the same package
-intact. To change several packages that require a common version of a
-transitive dependency, pass all their names to one `update`. Buckmod
-resolves the proposed declarations together.
+Example terminal output:
 
-The default endpoint is `https://registry.buckmod.dev`. Set
-`BUCKMOD_REGISTRY` or pass `--registry URL` for a private catalog. Use
-HTTPS or loopback HTTP. Use complete selectors such as
-`"log": "acme/log@1.2.0"` even when the project belongs to `acme`.
+```text
+GROUP        ALIAS                    PACKAGE                        CURRENT          REVISION         UPSTREAM
+deps         fmt                      buckmod/fmt                    12.1.1.1         12.1.1.2         13.0.0.1 (outdated)
+dev_deps     cxx_rules                buckmod/rules_cpp_toolchain    0.2.1            -                - (current)
+deps         calc                     calc                           git              -                - (pinned)
+```
 
-For a source that also appears as a namespaced transitive dependency,
-use its full identity, for example `./buckmod add acme/log --path vendor/log`.
-Use `--as logging` to write `"logging": local("vendor/log", package = "acme/log")`.
-Both the alias and unique package identity work for update and removal.
+#### Status Values
 
-Online lookups refresh `latest.json` once per command and reuse the verified
-archive for its digest. The cache is scoped to the endpoint under
-`$BUCKMOD_CACHE`, defaulting to `$XDG_CACHE_HOME/buckmod` or
-`~/.cache/buckmod`. Use `--offline` to require a cached index.
-Buck2 may still fetch external cells.
+| Status | Meaning |
+| --- | --- |
+| `current` | Already on the highest numeric release in the catalog. |
+| `outdated` | A newer release is eligible for default `./buckmod update` (a newer packaging revision `A.B.C.R` on the same upstream version, or a newer 1–3 part release). |
+| `upstream` | Already on the highest packaging revision for the current upstream version, while a newer upstream release is available via `./buckmod update <name> --upstream`. |
+| `pinned` | Direct `git(...)`, `archive(...)`, or `local(...)` source, or a non-numeric / custom version pin that requires an explicit target version. |
+| `unlisted` | The pinned Registry version is not listed in the current snapshot (for example, withdrawn); locked builds remain reproducible, and available versions are printed below the row. |
+| `manual` | Uses a computed Starlark expression in `MODULE.bzl`; edit by hand and run `./buckmod sync`. |
+
+#### JSON Output Fields (`--json`)
+
+Each element in the JSON array includes `group` (`"deps"` or `"dev_deps"`), `alias`, `package`, `current`, `status`, `available` (all listed versions), plus three computed version fields (`null` when not applicable):
+
+* **`revision`** — For four-part pins (`A.B.C.R`), the highest packaging revision matching `A.B.C.*` (including `current` if already highest). `null` for 1–3 part pins.
+* **`upstream`** — For four-part pins, the highest release on a newer `A.B.C` upstream version. For 1–3 part numeric pins, the highest release newer than `current`.
+* **`latest`** — Highest numeric release across the entire package regardless of update policy.
+
+---
+
+### Update Dependencies (`buckmod update`)
+
+```sh
+# Preview updates across all literal Registry pins in deps and dev_deps
+./buckmod update --dry-run
+
+# Update specific packages (pass multiple names together if they must move in lockstep)
+./buckmod update logging harness
+
+# Allow four-part pins to upgrade across upstream releases
+./buckmod update fmt --upstream --dry-run
+
+# Pin specific versions (including downgrades or non-numeric tags)
+./buckmod update logging@1.3.0 harness@2.0.0
+
+# Update a single Git commit or HTTP archive SHA-256
+./buckmod update calc --rev "$NEW_COMMIT"
+./buckmod update codec --sha256 "$NEW_SHA256"
+```
 
 ### Choose a registry version
 
-`./buckmod add owner/package` writes the highest numeric release as an
-exact pin. The CLI compares one to four decimal components numerically,
-padding missing components with zeros for comparison only. Each component
-must fit in a `u64` and have no leading zeros. The spelling in the catalog
-is preserved. Use `@VERSION` to request a specific release, including a
-downgrade, prerelease, build suffix or custom version. A shorter selector
-such as `@12.1.1` always means that exact release.
+Buckmod compares numeric versions containing **1 to 4 decimal `u64` components** without leading zeros (padding missing trailing components with `0` for comparison while preserving the catalog's exact string).
 
-Four-part pins separate an upstream release from a packaging revision.
-For example, `12.1.1.3` packages upstream `12.1.1` for the third time.
-A date tag such as `2025-11-05` can use `2025.11.5.1`. See the
-[publishing convention](registry.md#version-third-party-build-rules).
+Third-party ports in Buckmod use **four-part versions (`A.B.C.R`)** to separate the upstream library version (`A.B.C`) from the Buck2 packaging revision (`R`; see [Versioning third-party build rules](registry.md#version-third-party-build-rules)). For example, `12.1.1.2` is the second packaging revision of upstream `fmt` `12.1.1`, and date tags such as `2026-12-08` map to `2026.12.8.1`.
 
-Suppose a catalog lists `acme/fmt` at `12.1.1.1`, `12.1.1.2` and
-`13.0.0.1`. The update examples each start at `12.1.1.1`.
+Default `update` protects workspaces from accidental upstream breaking changes on four-part pins:
 
-| Command | Selected pin |
-| --- | --- |
-| `./buckmod add acme/fmt` | `13.0.0.1` |
-| `./buckmod update fmt` | `12.1.1.2` |
-| `./buckmod update fmt --upstream` | `13.0.0.1` |
-| `./buckmod update fmt@12.1.1.2` | `12.1.1.2` |
+* **Four-part pins (`A.B.C.R`):** `./buckmod update` keeps `A.B.C` fixed and advances **only** the packaging revision `R`. Pass `--upstream` (or an explicit `@VERSION`) to upgrade to a newer upstream release.
+* **One- to three-part pins (`X`, `X.Y`, `X.Y.Z`):** Packages that own their own Buck2 build files advance to the highest numeric release by default, which can cross major versions—always review `--dry-run` first.
 
-With no names, `./buckmod update` considers all literal registry pins in
-`deps` and `dev_deps`. For four-part pins it keeps the first three
-components fixed, even when the catalog only lists newer upstream releases.
-Pass `--upstream` to allow upstream upgrades for the selected packages.
-One- to three-part pins already follow the highest numeric release, which
-can cross major versions. Preview the combined diff with `--dry-run`.
+Suppose the catalog lists `acme/fmt` at `12.1.1.1`, `12.1.1.2`, and `13.0.0.1`, and your project currently pins `12.1.1.1`:
 
-Check `./buckmod update --help` for `--upstream` before relying on this
-policy. Upgrade the [CLI launcher](#install-the-cli) if the flag is missing.
+| Command | Resulting Pin | Reason |
+| --- | --- | --- |
+| `./buckmod add acme/fmt` *(new dependency)* | `13.0.0.1` | Unversioned `add` selects the highest numeric release |
+| `./buckmod update fmt` | `12.1.1.2` | Advances packaging revision `R` on `12.1.1` |
+| `./buckmod update fmt --upstream` | `13.0.0.1` | `--upstream` permits moving to upstream `13.0.0` |
+| `./buckmod update fmt@12.1.1.2` | `12.1.1.2` | Explicit `@VERSION` always selects the exact version |
+
+---
 
 ### Unify version requests
 
-Two libraries can require different packaging revisions of one upstream
-release. Run `./buckmod unify --dry-run` to preview the smallest version
-that meets both requests. The CLI implements minimal version selection
-(MVS) by choosing the highest **requested** version of each conflicting
-package. For example, if `acme/client@1` requires `acme/fmt@12.2.1.2` and
-`acme/server@1` requires `acme/fmt@12.2.1.10`, revision 10 wins even when
-the catalog already offers revision 11.
+Buckmod allows **only one source tree per package identity** in a workspace. When two dependencies request different versions of the same transitive package, resolution fails unless the root selects a single version in `overrides`.
+
+`./buckmod unify` automates this using **Minimal Version Selection (MVS)**: for each conflicting package, it selects the **highest version actually requested** anywhere in the active dependency graph—never jumping to an unrequested newer version in the catalog.
+
+#### Example
+
+Suppose `acme/client@1` requires `acme/fmt@12.2.1.2`, `acme/server@1` requires `acme/fmt@12.2.1.10`, and the Registry catalog already lists `12.2.1.11`. Running `./buckmod unify` selects `12.2.1.10` (the minimum version satisfying both requests):
+
+```sh
+./buckmod unify --dry-run
+./buckmod unify
+```
+
+Resulting `MODULE.bzl`:
 
 ```python
 module(
     "app",
-    deps = {"client": "acme/client@1", "server": "acme/server@1"},
-    overrides = {"acme/fmt": "12.2.1.10"},
+    deps = {
+        "client": "acme/client@1",
+        "server": "acme/server@1",
+    },
+    overrides = {
+        "acme/fmt": "12.2.1.10",
+    },
 )
 ```
 
-| Command | Direct pins | Conflicts eligible for a root override |
+#### Unification Policy and Automatic Integration
+
+Registry `add` and `update` run the exact same MVS pass automatically and include any required `overrides` changes in the same proposed diff and rollback transaction:
+
+| Command | Direct `deps` / `dev_deps` | Transitive Conflicts Eligible for Root `overrides` |
 | --- | --- | --- |
-| `./buckmod unify` | Keep all declarations | Four-part versions sharing the first three components |
-| `./buckmod unify --upstream` | Keep all declarations | Numeric versions, including different upstream releases |
-| `./buckmod add acme/server@1` | Add the requested pin | Same policy as `unify` |
-| `./buckmod update client` | Update the selected direct pin | Same policy as `unify` |
+| `./buckmod unify` | Unchanged | Four-part pins (`A.B.C.R`) sharing the same `A.B.C` upstream version |
+| `./buckmod unify --upstream` | Unchanged | Any numeric versions (1–4 parts), including across different upstream releases |
+| `./buckmod add <pkg>` | Adds requested pin | Same as `unify` (or `unify --upstream` when `--upstream` is passed) |
+| `./buckmod update [names...]` | Updates selected pins | Same as `unify` (or `unify --upstream` when `--upstream` is passed) |
 
-Pass `--upstream` to Registry `add` or `update` to allow the wider policy
-across the resulting graph. For `update`, the flag also permits upstream
-upgrades of the named direct pins. A direct pin stays exact even if a root
-override changes the effective version. Non-numeric conflicts and distinct
-spellings that compare equal, such as `1` and `1.0`, require a manual choice.
-Check source and ABI compatibility in the consuming project.
+Important rules to keep in mind:
 
-The CLI starts at the proposed root's `deps` and `dev_deps`, follows public
-`deps` in one verified registry index and groups requests by package
-identity across aliases. It follows selected versions again until the
-choices stabilize. Requests unique to discarded branches drop out. A
-conflict that remains outside the policy stops the edit before any write.
-Direct edits and overrides share one diff, confirmation and rollback.
+* **Existing overrides always win:** `unify` respects entries already present in `overrides`. If a later dependency upgrade makes an override redundant, delete the unused override entry from `MODULE.bzl` manually (Buck2 fails resolution on unused overrides so stale entries never linger silently).
+* **Downstream isolation:** Adding a root `override` affects only this workspace's build; if your project is also consumed as a library, your public lock record still advertises your original `deps` versions.
+* **Inspecting the result:** Run `./buck2 mod explain acme/fmt` to see every requester and confirm the active override, then run your test suite to verify ABI and source compatibility.
+* **Scope limits:** Non-numeric version conflicts, ambiguous equal-valued spellings (such as `1` vs. `1.0`), computed Starlark expressions, or transitive edges hidden inside non-Registry Git/local source locks cannot be unified automatically by the CLI and require a manual `overrides` entry.
 
-Existing overrides always win. An exact override supplies the selected
-release's dependencies. A `checkout` keeps the original requests. Direct
-sources and computed override values stay under Buck2's control. The CLI
-cannot inspect dependencies available only in source locks or withdrawn
-records missing from the index. Buck2 verifies these inputs on acceptance.
-With computed direct pins or override keys, `unify` requires a manual edit
-and Registry `add` and `update` skip automatic unification.
+---
 
-Review the result with `./buck2 mod explain acme/fmt`. The new override
-is ordinary root policy. The public lock still records the original
-requirements for downstream consumers. When a later change makes an
-override unnecessary, remove it by hand. Buck2 rejects unused overrides.
-`sync` imports exact records and leaves these decisions untouched.
+### Import Records After Manual Edits (`buckmod sync`)
 
-### Read the update report
-
-`./buckmod outdated` compares each direct pin with the selected catalog.
-For the example above, `REVISION` shows `12.1.1.2` and `UPSTREAM` shows
-`13.0.0.1`. After upgrading to `12.1.1.2`, the status changes from
-`outdated` to `upstream`. A default update can act on the former. The
-latter requires `--upstream` or an exact selector.
-
-`./buckmod outdated --json` includes the group, alias, package, current
-pin, status and available releases. The three version fields use `null`
-when no matching release exists.
-
-| Field | Meaning |
-| --- | --- |
-| `revision` | Highest four-part release on the pinned upstream version, including the current revision if it is the highest. Only set for four-part pins. |
-| `upstream` | Highest release on a newer upstream version. For ordinary numeric pins, the highest newer release. |
-| `latest` | Highest numeric release across the entire package, independent of update policy. |
-
-A proposed release can still conflict with another dependency. Buck2
-checks exact versions across the graph when you accept the edits.
-
-### Import after manual edits
-
-Run `./buckmod sync` to import metadata for exact declarations, including
-computed Starlark values. It verifies the catalog and extracts the source
-pin, public dependencies and platform imports for each release. It sends
-that map to `./buck2 mod resolve --records` once and runs `./buck2 mod check`.
-Only the required records enter the lock. The manifest stays unchanged.
-Use `./buckmod sync --snapshot SHA256` for a reviewed archive or
-`./buckmod sync --offline` to reuse the locally cached index.
-
-## Git, archives and local directories
-
-The source lock declares the package name, such as `log` for either
-`log` or `acme/log`. Pin Git to a
-full lowercase commit ID and archives to a lowercase SHA-256 digest.
-Use a normalized directory below the workspace root for a local checkout.
+Whenever you edit Registry version strings in `MODULE.bzl` by hand—or compute selectors from shared Starlark variables—run `./buckmod sync` to populate `.buckconfig.d/modules.lock`:
 
 ```sh
-./buckmod add log --git https://github.com/acme/log.git --rev "$COMMIT"
-./buckmod update log --rev "$NEW_COMMIT"
-./buckmod add fmt --archive "$URL" --sha256 "$SHA256" --strip-prefix fmt-1
-./buckmod update fmt --sha256 "$NEW_SHA256"
-./buckmod add harness --path vendor/harness --dev
+./buckmod sync
+./buckmod sync --offline
+./buckmod sync --snapshot 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Git and archive updates change only the specified pin. Edit a URL or a
-local directory directly in the manifest. Source edits and removals skip
-registry discovery. Each source must supply its own Buckmod lock.
+`sync` never modifies `MODULE.bzl`. It verifies the Registry snapshot (`latest.json`, or an audited immutable snapshot digest via `--snapshot`), converts catalog entries into `ReleaseRecord` objects, invokes `./buck2 mod resolve --records <tmpfile>` once, verifies the result with `./buck2 mod check`, and prints the snapshot SHA-256 digest. Only records reachable from your workspace or public graph are written into `modules.lock`.
 
-## Editable Starlark
+---
 
-The editor uses `starlark_syntax` to locate the final `module(...)` call
-and its literal `deps`, `dev_deps` and `overrides` dictionaries. It edits source spans
-and parses the result again. Source constructors are predeclared in
-[the manifest environment](resolution.md#root-declaration).
+## Editable `MODULE.bzl` Syntax
 
-Keep keys literal and unique across both groups. Computed values such as
-`versions["log"]` are reported as manual and skipped by bulk updates.
-Computed dictionaries and unpacked arguments require a manual edit.
-For shared bindings, existing overrides and launcher updates, follow
-[workspace updates](workspaces.md#update-a-project).
+The CLI parses `MODULE.bzl` with `starlark_syntax` to locate the final `module(...)` call and perform span-preserving edits on literal `deps`, `dev_deps`, and `overrides` dictionaries while keeping comments and surrounding formatting intact.
 
-## Test the client
+* **Keep dictionary keys literal and unique** across `deps` and `dev_deps`.
+* **Computed values** (such as `"cxx_rules": VERSIONS["cxx_rules"]`) are supported by Buck2 and `./buckmod sync`, and appear as `(manual)` in `./buckmod outdated`. Bulk `update` skips them, and `unify` asks you to edit `overrides` manually when declarations or override keys are computed expressions.
 
-From the repository root, run the Rust tests and the integration suite.
-The latter uses the repository's Buck2 launcher, temporary workspaces,
-a local Git repository and a loopback registry.
+---
+
+## Testing and Releasing the CLI
+
+From the `buckmod` repository root:
 
 ```sh
 cargo test --locked --manifest-path cli/Cargo.toml
@@ -291,14 +302,6 @@ cargo build --locked --manifest-path cli/Cargo.toml
 python3 cli/tests/test_cli.py -v
 ```
 
-Set `BUCKMOD_CLI` to the absolute path of the binary if using a custom
-Cargo target directory.
+Set `BUCKMOD_CLI=/abs/path/to/buckmod` if testing a binary built in a custom Cargo target directory.
 
-## Publish a CLI release
-
-Set the package version in `cli/Cargo.toml`, refresh `cli/Cargo.lock`
-and run the client tests. Push a stable `vMAJOR.MINOR.PATCH` tag on
-the tested commit. The [release workflow](../.github/workflows/cli-release.yml)
-checks each native binary against the tag and runs the Rust tests on
-each platform. Once all three builds pass, it publishes the archives,
-their shared DotSlash launcher and `SHA256SUMS` in one GitHub Release.
+To publish a new CLI release, bump `version` in `cli/Cargo.toml`, update `cli/Cargo.lock`, run the test suites above, and push a `vMAJOR.MINOR.PATCH` tag. The [`cli-release.yml`](../.github/workflows/cli-release.yml) workflow builds and tests native binaries on Linux x86_64, Linux ARM64, and macOS ARM64, then publishes the platform archives, shared DotSlash `buckmod` launcher, and `SHA256SUMS` to GitHub Releases.

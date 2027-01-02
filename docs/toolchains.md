@@ -1,73 +1,55 @@
-# Workspace toolchains
+# Workspace Toolchains and Sharing Libraries
 
-The root selects compiler rules as an ordinary development dependency.
-The [starter](https://github.com/buckmod/buck2-cpp-starter) calls it
-`cxx_rules`. Pin its Git commit or select an exact published version from
-a registry. Run `./buck2 mod resolve` after changing a Git pin. Use
-`./buckmod sync` to import a new registry record.
+In Buckmod, **the consuming root workspace owns build policy, toolchains, and developer tools**, while **libraries declare only their source targets and public dependencies**.
 
+This separation ensures that every library in a dependency graph compiles with a single consistent C++ compiler, standard library ABI, sanitizer mode, and target platform chosen by the final application.
+
+---
+
+<a id="share-a-library-through-git"></a>
 ## Share a library through Git or a registry
 
-The producer commits `MODULE.bzl` and `.buckconfig.d/modules.lock`. A Git cell
-includes the producer's development files. A registry archive also carries
-the source tree, but the registry record describes public dependencies.
-In both cases the consumer builds the library with its own configured
-`toolchains//:cxx` and `toolchains//:modules`. The default platform cells
-are `prelude` and `toolchains`. The consumer can register these targets
-directly using [Prelude](../registry/tests/fixtures/consumer/toolchains/BUCK.fixture).
+When another project imports your repository—either via `git(...)` or as a published Registry archive—Buck2 loads your library's `BUCK` and `PACKAGE` files inside the consumer's workspace:
 
-Buck2 resolves top-level `load()` statements before executing a function.
-A root check inside that function cannot protect a load of a development
-dependency. Keep the library's `PACKAGE` and its imports self-contained.
-The starter loads project presets, SDK data and Prelude, then registers the
-configuration constructor only at the workspace root.
+* **Consumer supplies toolchains and Prelude:** Your library's `cxx_library` and `cxx_module` targets automatically build against the consumer's `toolchains//:cxx`, `toolchains//:modules`, and bundled `prelude`. By default, `module(...)` exposes `platform = ["prelude", "toolchains"]`.
+* **Producer `dev_deps` are excluded:** Any packages listed in your library's `dev_deps` (such as `rules_cpp_toolchain`, `cpp_devtools`, or a test runner) exist **only** when your repository is built standalone as the root workspace.
 
-## Register workspace tools
+### Rules for Writing Portable Library Build Files
 
-The root declares `cxx_rules` and optionally `cpp_devtools` in `dev_deps`.
-The starter maps its `toolchains` cell to `root` and `prelude`. Only this
-cell uses `[buildfile] name = TOOLCHAINS`. Its build files load
-`@root//buck:rules.bzl`. The project shares one `cxx_settings` value between
-`declare_constraints` and the selected `clang_toolchain` or `gcc_toolchain`.
-It registers Prelude's module tools with the same compiler installation.
-Python, genrule and test registrations belong to the root as well.
+1. **Keep top-level `load()` statements self-contained:** Buck2 resolves all top-level `load(...)` statements in a `PACKAGE` or `BUCK` file *before* executing any function body. Guarding a call with `if get_cell_name() == get_root_cell_name():` inside a function **cannot** prevent a top-level `load("@cxx_rules//...", ...)` from failing in a consumer that does not have `cxx_rules`.
+   * In your root `PACKAGE`, load only local `.bzl` files and `@prelude//...`, and return early inside the macro when `get_cell_name() != get_root_cell_name()` (see [`buck/config.bzl` in `buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/config.bzl)).
+   * Keep root toolchain registrations in a dedicated `toolchains` cell (`buck/toolchains/TOOLCHAINS`) that downstream consumers never mount.
+2. **Avoid coupling to root-specific constraint labels:** If a library needs conditional sources or flags (for example, under a sanitizer), prefer standard Prelude platform constraints or give `select()` a sensible `"DEFAULT"` branch so consumers with custom toolchain configurations can build your targets cleanly.
+3. **Commit `MODULE.bzl` and `.buckconfig.d/modules.lock` together:** Run `./buck2 mod resolve` and `./buck2 mod check` whenever public `deps` or `platform` entries change.
+4. **Verify in a minimal consumer workspace:** A passing `./buck2 mod check` inside the library repository only validates the lockfile—it does not evaluate `PACKAGE` or `BUCK` files as an external cell. Always test `./buck2 targets <alias>//...` and link a small consumer target in a second workspace (even better, with a different compiler such as GCC vs. Clang) before tagging a release.
 
-The [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
-describes how Buck2 applies the starter's presets from `buck/config.bzl`.
-For example, `-m release -m symbols -m no_lto` keeps optimization enabled
-and assertions disabled. It adds debug information and turns off LTO.
-Use `-m asan -m ubsan` to combine both sanitizers.
+---
 
-The workspace chooses the compiler family and language standard.
-The starter opts into `project_settings` and `project_options`
-in `buck/rules.bzl`. It sets the default target platform through
-`toolchains//config:default`.
+## Register Workspace Toolchains at the Root
 
-A reusable library that switches sources with a sanitizer needs an
-explicit setting that both workspaces understand. Keep a usable default
-for consumers with different configuration labels.
+In [`buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter), the root workspace declares [`buckmod/rules_cpp_toolchain`](https://github.com/buckmod/rules_cpp_toolchain) as `cxx_rules` (and optionally `buckmod/cpp_devtools` as `cpp_devtools`) in `dev_deps`:
 
-Call `cxx_library` for textual interfaces and `cxx_module` for named
-modules. The fork supplies both through Prelude. Use `native.cxx_module`
-inside a macro. With upstream Buck2, follow the separate
-[rules_cppm setup](https://github.com/buckmod/rules_cppm) instead.
+1. **Cell isolation (`.buckconfig`):** The root maps `toolchains = buck/toolchains` with `[cell_mappings] toolchains = root,prelude`. Build files inside `buck/toolchains/` use `TOOLCHAINS` as their buildfile name so `./buck2 build //...` in the root cell builds project targets without traversing toolchain internals.
+2. **Shared settings (`buck/rules.bzl`):** A single `project_settings(...)` object is shared between:
+   * `buck/toolchains/config/TOOLCHAINS` (`cpp_constraints()`), which declares constraint axes (`optimization`, `debug_info`, `assertions`, `sanitizer`, `ubsan`, `lto`, `rtti`, `exceptions`, `coverage`, `hardening`, etc.) and the default target platform `toolchains//config:default`.
+   * `buck/toolchains/TOOLCHAINS` (`cpp_toolchains()`), which registers `toolchains//:cxx` (`clang_toolchain` or `gcc_toolchain`), `toolchains//:modules` (Prelude's `module_toolchain` pointing at the same compiler installation), plus `python_bootstrap`, `genrule`, `test`, and `remote_test_execution` toolchains.
+3. **Presets and modifiers (`PACKAGE` and `buck/config.bzl`):** The root `PACKAGE` registers Buck2's modifier constructor with built-in presets (`debug`, `fastbuild`, `release`) and single-axis modifiers (`-m symbols`, `-m no_lto`, `-m asan -m ubsan`, `-m size`). For how modifiers compose, see the [`rules_cpp_toolchain` configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model).
+4. **Rule choice:** Use Prelude's `cxx_library` / `prebuilt_cxx_library` for header-based C/C++ libraries and `cxx_module` / `cxx_module_binary` for C++20/23 named modules (`native.cxx_module` inside Starlark macros). See [C++20/23 Named Modules in Prelude](buck2-fork.md#c2023-named-modules-in-prelude).
+
+---
 
 ## Use direct sources
 
-Keep `SDK = {}` in `buck/sdk.bzl` to use an installed compiler.
-For pinned clangup releases, copy the [optional adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup) into
-the project and select its `compiler_inputs` in `buck/rules.bzl`.
-The adapter reads `buck/pins.json` and the profiles in `buck/sdk.bzl`.
-It can supply a binary runtime, a source build and a separate instrumented
-runtime. Linux Clang selects the instrumented target for MSan. A custom
-supplier can register its own `CxxRuntimeInfo` targets with `clang_toolchain`.
+How `toolchains//:cxx` and `toolchains//:modules` obtain the compiler and C++ standard library runtime is controlled entirely by the root workspace—changing compiler paths, flags, or SDK digests updates the build graph while leaving `.buckconfig.d/modules.lock` untouched:
 
-The [Linux example](workspaces.md#build-for-linux-with-a-pinned-sdk)
-covers static, shared and source-built libc++ as well as cross-compilation.
+* **Host-installed compiler (default):** Keep `SDK = {}` in `buck/sdk.bzl`. `buck/system.bzl` locates Clang or GCC under `/usr` by default, or under `llvm_prefix` / `gcc_prefix` configured in `.buckconfig.local`.
+* **Pinned `clangup` SDKs and custom runtimes:** Copy the optional [`examples/clangup` adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup) into `buck/` and load `compiler_inputs` from `:clangup.bzl` in `buck/rules.bzl`.
+  * Reads pinned compiler, sysroot, and `libc++` archive digests from `buck/pins.json` and target profiles from `buck/sdk.bzl`.
+  * Supplies `CxxRuntimeInfo` providers to `clang_toolchain` for prebuilt static/shared `libc++`, on-demand source-built `libc++` (`-m build_runtime`), MSan-instrumented `libc++` (`-m msan`), and cross-compilation sysroots (see [Build for Linux with a pinned SDK](workspaces.md#build-for-linux-with-a-pinned-sdk)).
+  * Projects with bespoke SDKs can construct their own `cxx_runtime(...)` (`CxxRuntimeInfo`) targets and pass `runtime`, `source_runtime`, or `msan_runtime` directly to `clang_toolchain`.
 
-Buck2 evaluates the profile table and downloads selected SDK archives
-through Prelude. The root's configuration selects a matching runtime
-for each target. Use `./buck2 bxl explain -- --target root//app:app`
-to inspect the configured result. Use `./buck2 mod explain cxx_rules`
-to inspect the rule source. A change to an SDK digest or compiler flag
-affects the build graph and leaves the package lock unchanged.
+Inspect the active compiler, flags, and selected runtime for any modifier combination with:
+
+```sh
+./buck2 bxl explain -m release -- --target root//app:app
+```

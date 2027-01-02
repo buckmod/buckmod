@@ -1,16 +1,16 @@
-# C++ workspaces
+# C++ Workspaces, Presets, and SDKs
 
-The [standalone C++ starter](https://github.com/buckmod/buck2-cpp-starter) owns the application,
-module example, DotSlash launchers and toolchain setup. Buckmod resolves
-dependencies and verifies workspace configuration.
+The [`buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter) template scaffolds a C++23 Buckmod workspace with named modules, pinned DotSlash launchers, composable build presets (`rules_cpp_toolchain`), and formatting/linting/IDE BXL scripts (`cpp_devtools`).
+
+---
 
 ## Create a workspace
 
-Install Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/),
-Python 3.11+ and a local C++ toolchain. The default uses Clang with libc++, LLD and
-clang-scan-deps. Run Copier from the parent of a new project directory.
-Review the selected template before granting `--trust`. Copier runs the
-bundled resolver and checks the resulting lock.
+**Prerequisites:** Git, [DotSlash](https://dotslash-cli.com/), [uv](https://docs.astral.sh/uv/) (for Copier 9.19+), Python 3.11+, and a local C++23 toolchain:
+* **Clang (default):** Requires `clang++`, `clang-scan-deps`, `libc++`, and `lld` (plus `clang-format` and `clang-tidy` if running style/lint checks).
+* **GCC (Linux):** Append `-c cxx.compiler=gcc` to commands, or set `[cxx] compiler = gcc` in `.buckconfig.local`.
+
+Run Copier from a parent directory outside any existing Buck2 workspace. Review the template before passing `--trust`, which executes the template's initial lock resolution task:
 
 ```sh
 uvx copier copy --trust --defaults gh:buckmod/buck2-cpp-starter demo
@@ -19,252 +19,197 @@ cd demo
 ./buck2 test //...
 ```
 
-The destination directory supplies the module name. Pass
-`--data project_name=calc` to choose another. On Linux, append
-`-c cxx.compiler=gcc` to run or test with GCC.
+* **Project name:** Defaults to the destination folder name (`demo`). Override it with `--data project_name=calc`.
+* **Dependency source (`registry` vs. `git`):**
+  * **Registry (default):** Generates `MODULE.bzl` with exact `owner/package@version` pins (`buckmod/rules_cpp_toolchain` and `buckmod/cpp_devtools`) and passes bundled release records to `./buck2 mod resolve --records` so initialization requires no Registry network call.
+  * **Git:** Pass `--data dependency_source=git` to pin Git repository URLs and full commit hashes instead:
 
-The default `dependency_source=registry` renders literal release selectors.
-Copier passes the template's exact release records to
-`./buck2 mod resolve --records`. Use `./buck2` to verify the lock and
-fetch the archives. Run `./buckmod` for later [registry updates](#select-a-registry).
+    ```sh
+    uvx copier copy --trust --defaults --data dependency_source=git gh:buckmod/buck2-cpp-starter demo
+    ```
 
-For a workspace pinned to Git commits, use the following command.
+* **Manual review before executing tasks:** Replace `--trust` with `--skip-tasks` to inspect the generated files first. Afterward, run `./buckmod sync` (for Registry workspaces) or `./buck2 mod resolve` (for Git workspaces), followed by `./buck2 mod check`.
 
-```sh
-uvx copier copy --trust --defaults --data dependency_source=git gh:buckmod/buck2-cpp-starter demo
-```
+### Files to Commit
 
-Copier remembers the selection across updates. If you use `--skip-tasks`,
-review the files and run `./buckmod sync` for Registry or `./buck2 mod resolve`
-for Git. Then run `./buck2 mod check`.
+Commit `.copier-answers.yml`, `./buck2`, `./buckmod`, `.buckconfig`, `MODULE.bzl`, and `.buckconfig.d/modules.lock` (along with `PACKAGE`, `buck/`, `math/`, and `app/`). Keep machine-local settings in `.buckconfig.local` (which is gitignored). Any fresh checkout can then build directly with `./buck2` without running Copier or `./buckmod`.
 
-Both project types include two launchers. Use `./buck2` to build and
-resolve dependencies, and `./buckmod` to edit them. DotSlash downloads
-each tool on first use. The starter declares its toolchain rules and
-developer tools as `dev_deps` in `MODULE.bzl`. Commit `.copier-answers.yml`,
-both launchers, the configuration, the manifest and `.buckconfig.d/modules.lock`.
-New checkouts build directly. For template
-updates between tags, run `uvx copier update --trust` in a clean Git
-worktree after reviewing the target revision. Check the diff and rerun
-the workspace tests.
+---
 
-The starter owns modifier aliases and chooses the compiler. See
-[workspace toolchains](toolchains.md) for the registration files and the
-platform targets available to libraries.
-
-## Select developer tools
-
-The [root configuration](https://github.com/buckmod/buck2-cpp-starter/blob/main/.buckconfig)
-defines short BXL names in `[bxl_aliases]`. Use `./buck2 bxl compdb -- --help`
-to inspect the selected provider. Remove aliases for a deleted tool when
-editing the manifest. The toolchain supplies `explain` independently.
-The native `mod` commands are available even before any provider is selected.
-
-## Share a library through Git
-
-Choose a unique `module()` name such as `calc` in the library's
-`MODULE.bzl`. The platform defaults expose `prelude` and `toolchains`.
-The library's `PACKAGE` loads only local configuration data and Prelude.
-The root project chooses the toolchains and developer tools. Check
-`./buck2 targets calc//...` in a separate consumer to catch unguarded
-loads of the producer's development dependencies.
-Commit the library after resolving and checking its lock.
-
-Add the following entry inside the consumer's `deps` dictionary. Use the
-library's actual name, Git URL and full commit.
-
-```python
-"calc": git("https://example.org/calc.git", commit = "<40-character commit>"),
-```
-
-Run `./buck2 mod resolve` and `./buck2 mod check`. In `app/BUCK`, change
-`//math:math` to `calc//math:math`. Keep `import math;` in the application
-and run `./buck2 run //app:app`. This exercises the library's build files
-and public target visibility as well as the lock. A local checkout can
-replace the Git source through a [root override](https://github.com/buckmod/buckmod/blob/main/docs/resolution.md#source-dependencies).
-
-## Select a registry
-
-Run the project's [Buckmod CLI](cli.md#install-the-cli) from the
-workspace root. The default catalog is
-`https://registry.buckmod.dev`. For a private catalog set `BUCKMOD_REGISTRY`
-or pass `--registry URL` to each import. The endpoint belongs to the client.
-The root manifest selects packages by `owner/package@version`.
-
-Use `./buckmod add` for a literal entry in `deps` or `dev_deps`. For a
-computed selector, edit its binding in `MODULE.bzl` and run `./buckmod sync`.
-Both paths verify the catalog and pass [release records](data-model.md#release-lookup)
-to the bundled resolver. The lock retains the records needed to replay that
-selection. The first build can still fetch archives from their source URLs.
-
-For example, to import the published releases in the
-[example manifest](../examples/registry/MODULE.bzl), select the versions
-in your own project's `dev_deps`. Keep the project name and aliases.
+## Build a Locked Project
 
 ```sh
-./buckmod sync
 ./buck2 mod check
 ./buck2 mod graph
 ./buck2 run //app:app
+./buck2 run //app:app -m release
+./buck2 build //app:app -m release -m symbols -m no_lto
+./buck2 test //app:smoke -m asan -m ubsan
 ```
 
-Review and commit the updated manifest and lock.
+* **CI lock check:** Always run `./buck2 mod check` in CI **before** any build step (passing the same `-c` / `--config-file` overrides as the build) so unmerged or stale lockfiles fail immediately.
+* **Presets and modifiers:** Defined in `buck/config.bzl` and registered at the workspace root by `PACKAGE` (`debug` by default, `fastbuild`, `release`). Later `-m` modifiers override individual axes on earlier presets (for example, `-m release -m symbols` enables `-O2` optimization while retaining full `-g` debug info). See the [`rules_cpp_toolchain` configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model).
+* **Machine-local settings:** Put host-specific compiler paths or compiler family choices in `.buckconfig.local`:
+
+  ```ini
+  [cxx]
+  compiler = gcc
+  gcc_prefix = /usr
+  ```
+
+---
+
+## Select a registry
+
+Use the workspace's [`./buckmod` CLI](cli.md#install-the-cli) to discover packages and import release records from an HTTP Registry:
+
+* **Official Registry (default):** `https://registry.buckmod.dev`
+* **Private or mirror Registry:** Set `BUCKMOD_REGISTRY=https://...` or pass `--registry <URL>` on each CLI invocation. The Registry URL is strictly a client download endpoint—it never creates a cell in `modules.lock`.
+
+### Adding or Syncing Registry Packages
+
+* For literal entries in `deps` or `dev_deps`, run `./buckmod add buckmod/re2` (or `./buckmod add buckmod/cpp_devtools --dev`).
+* If you edit `MODULE.bzl` by hand (or compute version strings from Starlark variables, as in [`examples/registry/MODULE.bzl`](../examples/registry/MODULE.bzl)), run `./buckmod sync` to fetch and verify the Registry snapshot and update `.buckconfig.d/modules.lock`:
+
+  ```sh
+  ./buckmod sync
+  ./buck2 mod check
+  ./buck2 mod graph
+  ./buck2 run //app:app
+  ```
+
+* For audited environments, pin an exact snapshot digest with `./buckmod sync --snapshot <64-hex-sha256>`, or reuse a previously verified local cache with `./buckmod sync --offline`.
+
+---
+
+## Share a Library Across Workspaces
+
+Any Buckmod workspace can be consumed as a library by another workspace via Git or a Registry:
+
+1. **In the producer library:**
+   * Choose a unique module name in `MODULE.bzl`, such as `module("calc", version = "0.1.0", ...)`.
+   * Keep top-level `load()` statements in `PACKAGE` and public `BUCK` files limited to local files and `prelude` (never load `dev_deps` at top level in shared packages; see [Workspace Toolchains](toolchains.md)).
+   * Run `./buck2 mod resolve` and `./buck2 mod check`, then commit `MODULE.bzl` and `.buckconfig.d/modules.lock`.
+2. **In the consuming application:**
+   * Add the library to `deps` in `MODULE.bzl` (either via Registry `"calc": "acme/calc@0.1.0"` + `./buckmod sync`, or via Git `"calc": git("https://example.org/calc.git", commit = "<40-char-sha>")` + `./buck2 mod resolve`).
+   * Inspect its exported targets with `./buck2 mod inspect calc --targets`.
+   * Depend on `calc//math:math` in `app/BUCK`, write `import math;` in C++, and build `./buck2 run //app:app`. The consumer compiles `calc//math:math` using the **consumer's** configured compiler and flags while ignoring `calc`'s `dev_deps`.
+   * During local co-development, swap in a local working copy via `overrides` in the consumer's `MODULE.bzl` (see [Source dependencies](resolution.md#source-dependencies)).
+
+---
 
 ## Pin the Buck2 release
 
-The starter provides an executable `buck2` file. To add Buckmod to another
-project or upgrade Buck2 independently, download the `buck2` launcher from
-a specific [fork release](https://github.com/buckmod/buck2/releases).
-For example, run the following from the workspace root.
+Generated starter projects already include an executable `./buck2` DotSlash launcher. To install the launcher in a different project—or upgrade Buck2, bundled Prelude, and the bundled resolver together—download the `buck2` launcher asset from a [`buckmod/buck2` GitHub Release](https://github.com/buckmod/buck2/releases):
 
 ```sh
-tag=2026-12-15.2
+tag=2027-01-01.1
 curl -fsSL "https://github.com/buckmod/buck2/releases/download/$tag/buck2" -o buck2
 chmod +x buck2
 ./buck2 --version
 ./buck2 mod --help
 ```
 
-Review the archive URLs and SHA-256 digests and commit the executable
-launcher. DotSlash downloads the matching Linux x86_64, Linux ARM64 or
-macOS ARM64 archive and caches it locally. The binary includes Prelude,
-the C++ module rules and Buckmod. Compiler selection and target SDKs
-remain [workspace settings](toolchains.md).
+Review the archive URLs and SHA-256 digests inside `./buck2`, run `./buck2 mod resolve` and `./buck2 mod check` to pick up any lock format updates, and commit `./buck2` together with `.buckconfig.d/modules.lock`.
+
+---
 
 ## Update a project
 
-Choose the input you want to change. Run these commands in the project.
+Each piece of a workspace can be upgraded independently. Always start from a clean Git working tree and commit `MODULE.bzl`, launchers, and `.buckconfig.d/modules.lock` together:
 
-| Input | How to update |
+| What You Are Updating | Command / Procedure |
 | --- | --- |
-| Template files | Review the new tag, then run `uvx copier update --trust` from a clean checkout. |
-| Buck2, Prelude and the resolver | Replace the [DotSlash launcher](#pin-the-buck2-release) and check `./buck2 mod --help`. |
-| Buckmod CLI | Replace the [CLI launcher](cli.md#install-the-cli) and check `./buckmod --version`. |
-| Git entry in `deps` or `dev_deps` | Pass a full commit to `./buckmod update NAME --rev COMMIT`. Git pins appear as `pinned` in `./buckmod outdated`. |
-| Literal registry versions | Inspect `./buckmod outdated` and preview `./buckmod update --dry-run`. For [four-part pins](cli.md#choose-a-registry-version), use `./buckmod update NAME --upstream` to allow an upstream upgrade. |
-| Conflicting registry requests | Preview [root overrides](cli.md#unify-version-requests) with `./buckmod unify --dry-run`. Add `--upstream` to consider conflicts across upstream releases. Review existing overrides separately. |
-| Shared bindings in `MODULE.bzl` | Edit the source of the value. For missing registry records, run `./buckmod sync`. |
+| **Starter template files** | Review the new starter tag, then run `uvx copier update --trust`. Resolve any merge conflicts, run `./buck2 mod check` and `./buck2 test //...`. |
+| **Buck2 + Prelude + Resolver** | Replace `./buck2` ([Pin the Buck2 release](#pin-the-buck2-release)), then run `./buck2 mod resolve` and `./buck2 mod check`. |
+| **Buckmod CLI** | Replace `./buckmod` ([Install the CLI](cli.md#install-the-cli)) and verify `./buckmod --version` (`modules.lock` does not change). |
+| **Registry dependencies** | Run `./buckmod outdated`, preview `./buckmod update --dry-run`, then `./buckmod update`. For four-part `A.B.C.R` pins, add `--upstream` to cross upstream versions. |
+| **Transitive Registry conflicts** | Preview MVS root overrides with `./buckmod unify --dry-run` (add `--upstream` for cross-upstream conflicts). Remove obsolete overrides manually when no longer needed. |
+| **Git or archive source pins** | Run `./buckmod update <alias> --rev <40-char-sha>` (or `--sha256 <64-char-hex>`), or edit `MODULE.bzl` and run `./buck2 mod resolve`. |
+| **Computed Starlark versions** | Edit the variable in `MODULE.bzl`, then run `./buckmod sync` (Registry) or `./buck2 mod resolve` (Git/archive). |
 
-The [editor](cli.md) resolves and checks accepted edits. After changing
-`./buck2` or editing direct sources by hand, run `./buck2 mod resolve`
-and `./buck2 mod check`. Check any `[label_bindings]` keys against
-`./buck2 mod inspect NAME --bindings`. Buck2 matches these labels exactly,
-so an outdated cell name can silently select the default dependency.
-Review and commit the changed inputs and lock together.
+> **Keeping config keys in sync:**
+> * If you remove `cpp_devtools` from `dev_deps`, remove its entries from `[bxl_aliases]` in `.buckconfig` at the same time (`explain` comes from `cxx_rules` and can stay).
+> * If you use `[label_bindings]` in `.buckconfig`, re-check canonical keys with `./buck2 mod inspect <pkg> --bindings` after renaming or replacing packages, since unmatched canonical labels are ignored silently.
 
-For an audited import run `./buckmod sync --snapshot SHA256`.
-The digest identifies the download only. The client
-restores its own writes on verification failure and preserves detected concurrent edits.
-Keep builds idle during an update and review the resulting diff.
-
-## Build a locked project
-
-Install DotSlash, Git, Python 3.11+ and a local Clang toolchain with libc++,
-LLD and clang-scan-deps. For style checks also install clang-format and clang-tidy. The `./buck2` launcher pins a Buck2
-build with bundled Buckmod, strict mappings and HTTP archive cells.
-Run `./buck2 mod --help` to inspect the native commands. The lock supplies
-the cells used by the project's BXL aliases.
-
-```sh
-cd ../demo
-./buck2 mod check
-./buck2 mod graph
-./buck2 run //app:app
-./buck2 run //app:app -m release
-```
-
-Run `./buck2 mod check` in CI before any lock generation so stale
-settings fail the check. Use the same configuration overrides as the build.
-
-The [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
-explains how to override individual settings. Add `-m symbols`
-after `-m release` to debug an optimized application. The starter uses
-an installed compiler by default. To select GCC, set the
-following in `.buckconfig.local`.
-
-```ini
-[cxx]
-compiler = gcc
-```
+---
 
 ## Build for Linux with a pinned SDK
 
-The root project chooses [SDK profiles](toolchains.md#use-direct-sources).
-For a Linux x86-64 host, start in the Buckmod checkout with sibling
-`buck2-cpp-starter` and `demo` directories. In `demo`, install the
-[optional adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup) from the matching starter revision.
+By default (`SDK = {}` in `buck/sdk.bzl`), the starter builds with a compiler installed on the host (`buck/system.bzl`). On Linux x86_64, you can switch to the optional **[`clangup` SDK adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup)** to pin hermetic Clang compilers, target sysroots (glibc baselines or musl), prebuilt or source-built `libc++`, MSan-instrumented `libc++`, and cross-compilation profiles.
+
+### 1. Install the Adapter and Generate SDK Pins
+
+With sibling checkouts of `buckmod`, `buck2-cpp-starter`, and your workspace `demo`:
 
 ```sh
+# Copy the clangup adapter files into demo/buck/
 cp -R ../buck2-cpp-starter/examples/clangup/buck/. ../demo/buck/
 ```
 
-Change the `compiler_inputs` load in `../demo/buck/rules.bzl` to
-`load(":clangup.bzl", "compiler_inputs")`. From the Buckmod checkout,
-generate the pins and install the example profiles. Review and commit
-the adapter, bindings and SDK files together.
+In `../demo/buck/rules.bzl`, switch `compiler_inputs` from `:system.bzl` to `:clangup.bzl`:
+
+```python
+load(":clangup.bzl", "compiler_inputs")
+```
+
+Generate `buck/pins.json` from exact `clangup` release identifiers and copy the multi-profile example `sdk.bzl`:
 
 ```sh
 python3 ../buck2-cpp-starter/examples/clangup/clangup_index.py \
   clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1 > ../demo/buck/pins.json
 cp examples/registry/linux-sdk.bzl ../demo/buck/sdk.bzl
-cd ../demo
-./buck2 mod check
-./buck2 run //app:app
-./buck2 build //app:app -m arm
 ```
 
-| Profile | Target | C library baseline | C++ runtime |
+### 2. Build Native, Cross-Compiled, and MSan Targets
+
+The example `linux-sdk.bzl` defines six target profiles (the first profile becomes the default target platform):
+
+| Profile (`-m <name>`) | Target Architecture | C Library Baseline | `libc++` Runtime |
 | --- | --- | --- | --- |
-| `host` (default) | x86-64 EL7 | glibc 2.17 | Static |
-| `newer` | x86-64 EL8 | glibc 2.28 | Shared |
-| `custom` | x86-64 EL8 | glibc 2.28 | Static, built from source |
-| `arm` | AArch64 EL8 | glibc 2.28 | Static |
-| `musl` | x86-64 musl | musl 1.2.5 | Static |
-| `arm_musl` | AArch64 musl | musl 1.2.5 | Static |
+| `host` *(default)* | x86_64 EL7 | glibc 2.17 | Prebuilt static |
+| `newer` | x86_64 EL8 | glibc 2.28 | Prebuilt shared (deploy `.so` with app) |
+| `custom` | x86_64 EL8 | glibc 2.28 | Built from source (static) |
+| `arm` | AArch64 EL8 | glibc 2.28 | Prebuilt static |
+| `musl` | x86_64 musl | musl 1.2.5 | Prebuilt static |
+| `arm_musl` | AArch64 musl | musl 1.2.5 | Prebuilt static |
 
-Linkage here applies to the C++ runtime. Deploy the matching shared
-libraries with `newer`. The `host` and `newer` profiles use the same
-prebuilt runtime because its metadata declares compatibility
-with the two sysroots. Their headers and ABI baselines come from distinct
-sysroots. The first profile selects the default **target** SDK.
-
-A build that runs a C++ code generator also needs an **execution** SDK.
-This example has three matching x86-64 GNU profiles. Select one in the
-root `.buckconfig` or `.buckconfig.local` so that the generator runs on
-the host even with `-m arm`. A single matching profile is selected automatically.
+When a cross-compiled build (such as `-m arm`) runs a C++ code generator on the x86_64 host, Buck2 also needs an **execution SDK**. If multiple profiles match the host CPU/OS (above: `host`, `newer`, and `custom`), select one in `.buckconfig` or `.buckconfig.local` (when only one native profile exists, it is chosen automatically):
 
 ```ini
 [cxx]
 host_sdk = host
 ```
 
-Use `-m custom` to request a source build explicitly. On the default GNU
-profile `-m msan` selects an instrumented runtime built from the pinned
-source archive and the prebuilt compiler runtime. Source builds require CMake
-and Ninja. See the chosen profile with
-`./buck2 bxl explain -m arm -- --target root//app:app`.
-
-## Run developer tools
-
-Use explicit `root//` labels to identify the consumer's targets from
-another cell. The following commands run in the consumer directory.
+Now build, cross-compile, or run with MSan (source-built and MSan runtimes require `cmake` and `ninja` on the host):
 
 ```sh
-./buck2 bxl explain -m release -- --target root//app:app
-./buck2 bxl impact -- --target root//app:app
-./buck2 bxl compdb -- --target root//app:app
-./buck2 bxl prepare -- --target root//app:app --file main.cc
-./buck2 bxl syntax -- --target root//app:app --deps true
-./buck2 bxl check -- --target root//app:app --deps true
-./buck2 bxl fmt -- --target root//app:app
-./buck2 bxl lint -- --target root//app:app
-./buck2 bxl ci -- --target root//app:app --deps true
+cd ../demo
+./buck2 mod check
+./buck2 run //app:app
+./buck2 build //app:app -m arm
+./buck2 build //app:app -m msan
+./buck2 bxl explain -m arm -- --target root//app:app
 ```
 
-The IDE queries return JSON with a `path` to a materialized result.
-The syntax check returns a list of failed targets. An empty list means
-success. The combined Clang check returns one report path per target.
-Inspect each report's `data.status` and `data.message` to distinguish
-findings from a failed Buck2 command. Use `bxl fmt` or `bxl lint` for
-an individual report. Use `bxl ci` in automation to return a nonzero exit
-status for syntax errors, formatting differences or lint findings.
+Changes to `buck/sdk.bzl` or `buck/pins.json` update the Buck2 build graph directly without altering `.buckconfig.d/modules.lock`.
+
+---
+
+## Run Developer Tools (BXL)
+
+The starter's `.buckconfig` binds short `[bxl_aliases]` to `rules_cpp_toolchain` (`explain`) and `cpp_devtools`. Because BXL scripts execute from their own cells, qualify workspace targets with `root//` and pass Buck2 modifiers (`-m`) **before** `--`:
+
+| Command | Purpose |
+| --- | --- |
+| `./buck2 bxl explain -m release -- --target root//app:app` | Inspect resolved compiler, flags, LTO/sanitizer settings, and selected C++ runtime. |
+| `./buck2 bxl compdb -- --target root//app:app` | Materialize `compile_commands.json` (pass `--source-only true` to omit Buck2 BMI flags for `clice`). |
+| `./buck2 bxl prepare -- --target root//app:app --file main.cc` | Materialize generated headers/BMIs and print exact compile inputs for one file. |
+| `./buck2 bxl impact -- --target root//app:app` | Report module dependency and rebuild impact structure. |
+| `./buck2 bxl syntax -- --target root//app:app --deps true` | Build Clang `[check]` (`-fsyntax-only`) across the target and dependencies; empty list = pass. |
+| `./buck2 bxl fmt -- --target root//app:app` | Run `clang-format` check and write a JSON report path. |
+| `./buck2 bxl lint -- --target root//app:app` | Run `clang-tidy` with header depfile validation (Clang configuration required). |
+| `./buck2 bxl check -- --target root//app:app --deps true` | Run combined syntax, formatting, and lint report generation. |
+| `./buck2 bxl ci -- --target root//app:app --deps true` | CI gate: exits **nonzero** on any syntax error, formatting diff, or lint finding. |
+
+> **Note:** Individual `fmt`, `lint`, and `check` BXL queries succeed as BXL runs and record findings inside their output JSON (`data.status` and `data.message`) so tooling can inspect reports; always use `bxl ci` when you want CI to fail on findings. For native LSP integration (`prelude//cxx/ide.bxl`), see [C/C++ Editor and LSP Integration](buck2-fork.md#cc-editor-and-lsp-integration).
