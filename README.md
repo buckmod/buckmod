@@ -34,6 +34,7 @@ The [`buckmod/buck2`](https://github.com/buckmod/buck2) fork tracks upstream Buc
 | **HTTP `archive` external cells** | `[external_cells] <name> = archive` downloads and verifies SHA-256 pinned `.tar`, `.tar.gz`, and `.tar.zst` tarballs before package loading so `BUCK` files, `load()`, and `glob()` work without wrapper scripts. |
 | **Strict per-cell mappings & canonical names** | `[cell_mappings]` with `strict_cell_mappings = true` scopes each package's build aliases strictly to its direct `deps` and `platform` cells. Every package `owner/pkg` mounts at canonical cell `owner.pkg`, which remains addressable from the CLI for queries and inspection. |
 | **Workspace dependency injection (`[label_bindings]`)** | Libraries expose replaceable dependencies with `bindable_alias` (discoverable via `buck2 mod inspect NAME --bindings`). The root workspace can rebind them—even inside transitive dependencies—via `[label_bindings]` in `.buckconfig` or `--bind` on the CLI without modifying upstream files or the lock. |
+| **[Workspace target platform](docs/buck2-fork.md#workspace-target-platform)** | Set `[parser] default_target_platform` once for direct builds and configured queries across cells, including new Registry and Git dependencies. |
 | **Root-scoped `[bxl_aliases]`** | Short aliases such as `./buck2 bxl compdb` or `./buck2 bxl ci` defined in the root `.buckconfig` and resolved strictly through the root cell's mappings. |
 | **C/C++ editor & LSP integration** | Built-in `prelude//cxx/ide.bxl:project` and `:check` queries (plus the `cxx-project` CLI) expose configured per-unit flags, generated header inputs, and named module import/export visibility to editors such as `clice`. |
 | **Native Rust and C++ linking on stable Rust** | `system_rust_toolchain` and `rustup_rust_toolchain` support `advanced_unstable_linking = True` with `nightly_features = False`, passing the Rust crate graph directly to the C++ linker without duplicate `staticlib` copies across diamond dependencies. |
@@ -210,18 +211,26 @@ See **[Buck2 Fork Features & C++ Modules](docs/buck2-fork.md#c2023-named-modules
 
    [build]
    execution_platforms = prelude//platforms:default
+
+   [parser]
+   default_target_platform = prelude//platforms:default
+
+   [project]
+   ignore = .git, build, .cache, .clice
    ```
 
-   You can also register short BXL commands in `[bxl_aliases]` (see below). Keep machine-local overrides in `.buckconfig.local`.
+   The [workspace target platform](docs/buck2-fork.md#workspace-target-platform) requires Buck2 `2027-01-01.2` or later. For the C++ starter, use `toolchains//config:default` so direct builds of dependency targets pick up the project's SDK. Keep machine-local overrides in `.buckconfig.local`.
 
 3. **Create `MODULE.bzl` and generate the lock:** Add `MODULE.bzl` (starting as simply as `module("my_app")`), then run `./buckmod sync` (for Registry dependencies) or `./buck2 mod resolve` (for Git/archive/local dependencies), verify with `./buck2 mod check`, and commit `MODULE.bzl`, `.buckconfig`, `.buckconfig.d/modules.lock`, and the launchers together.
 
 ### BXL aliases
 
-The root `.buckconfig` can bind short names for BXL entry points provided by visible direct dependencies:
+The root `.buckconfig` can bind short names for BXL entry points. Bundled Prelude supplies the [editor queries](docs/workspaces.md#native-editor-integration). Add `fmt` and `explain` only when the corresponding packages are visible in the root cell.
 
 ```ini
 [bxl_aliases]
+ide = prelude//cxx/ide.bxl:project
+ide_check = prelude//cxx/ide.bxl:check
 fmt = cpp_devtools//check.bxl:fmt
 explain = cxx_rules//explain.bxl:explain
 ```

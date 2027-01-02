@@ -199,7 +199,7 @@ Unlike `graph` and `explain`, `inspect` loads the package's `BUCK` files and Sta
     ./buck2 cquery 'deps(acme.codec//:compression, 1)' --bind acme.codec//:compression=//system:zlib
     ```
 
-  * Note that `inspect` displays unconfigured `actual` attributes (preserving `select()` expressions); use `buck2 cquery` to evaluate a `select()` under a specific platform or `-m` modifier.
+  * `inspect` preserves `select()` expressions in `actual`. Use `buck2 cquery` to evaluate them under a specific platform or `-m` modifier. If a direct query of a dependency fails with `<unspecified>`, check the [workspace target platform](buck2-fork.md#workspace-target-platform) in the root `.buckconfig`.
 
 ---
 

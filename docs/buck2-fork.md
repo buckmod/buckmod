@@ -12,10 +12,11 @@ Every release of the fork ships a single self-contained binary (available via a 
 2. **[Native `buck2 mod` Commands](#native-buck2-mod-commands)** — Built-in `resolve`, `check`, `graph`, `explain`, `inspect`, and `recover` commands with isolated `MODULE.bzl` evaluation and atomic lockfile replacement.
 3. **[HTTP `archive` External Cells](#http-archive-external-cells)** — SHA-256 verified tarball cells (`.tar`, `.tar.gz`, `.tar.zst`) fetched automatically during package loading.
 4. **[Scoped Cell Mappings & Canonical Cell Addressing](#scoped-cell-mappings-and-canonical-cell-addressing)** — Per-cell `[cell_mappings]` and `strict_cell_mappings = true` isolate `BUCK` and `load()` visibility to direct dependencies while keeping `owner.package` canonical cells addressable on the CLI.
-5. **[Workspace Dependency Injection (`bindable_alias` & `[label_bindings]`)](#workspace-dependency-injection-bindable_alias-and-label_bindings)** — Root workspaces can rebind replaceable dependencies inside direct or transitive libraries via `.buckconfig` or `--bind` without changing upstream build files or `modules.lock`.
-6. **[Root-Scoped `[bxl_aliases]`](#root-scoped-bxl_aliases)** — Short `buck2 bxl <alias>` entry points configured by the root workspace, plus tracked `ctx.fs.read_text` reads within visible cells.
-7. **[C/C++ Editor and LSP Integration](#cc-editor-and-lsp-integration)** — Built-in `prelude//cxx/ide.bxl` queries and the `cxx-project` helper expose configured compile commands, generated source dependencies, and named module visibility to language servers.
-8. **[Native Rust and C++ Linking on Stable Rust](#native-rust-and-c-linking-on-stable-rust)** — Links Rust crate graphs directly through the C++ linker using stable `rustc` without duplicate `staticlib` archives across diamond dependencies.
+5. **[Workspace Target Platform](#workspace-target-platform)** — The root supplies a fallback for direct builds and configured queries in any cell.
+6. **[Workspace Dependency Injection (`bindable_alias` & `[label_bindings]`)](#workspace-dependency-injection-bindable_alias-and-label_bindings)** — Root workspaces can rebind replaceable dependencies inside direct or transitive libraries via `.buckconfig` or `--bind` without changing upstream build files or `modules.lock`.
+7. **[Root-Scoped `[bxl_aliases]`](#root-scoped-bxl_aliases)** — Short `buck2 bxl <alias>` entry points configured by the root workspace, plus tracked `ctx.fs.read_text` reads within visible cells.
+8. **[C/C++ Editor and LSP Integration](#cc-editor-and-lsp-integration)** — Built-in `prelude//cxx/ide.bxl` queries and the `cxx-project` helper expose configured compile commands, generated source dependencies, and named module visibility to language servers.
+9. **[Native Rust and C++ Linking on Stable Rust](#native-rust-and-c-linking-on-stable-rust)** — Links Rust crate graphs directly through the C++ linker using stable `rustc` without duplicate `staticlib` archives across diamond dependencies.
 
 ---
 
@@ -205,6 +206,51 @@ In large multi-repository graphs, global `[cell_aliases]` cause name collisions 
 
 ---
 
+## Workspace Target Platform
+
+A library can build as part of an application yet fail with `<unspecified>`
+when queried directly. A direct `cquery` or `build` starts configuration at
+the library target. A detector for `root//...` only matches packages in the
+root cell, so it misses dependencies such as `buckmod.re2`.
+
+With [Buck2 `2027-01-01.2`](https://github.com/buckmod/buck2/tree/2027-01-01.2)
+or later, set a fallback in the root `.buckconfig`. The C++ starter exposes
+the selected SDK through this platform alias.
+
+```ini
+[parser]
+default_target_platform = toolchains//config:default
+```
+
+Buck2 resolves this label using the root cell's aliases. The dependency keeps
+its own cell mappings. Buck2 selects the initial target platform in this order,
+then applies configuration modifiers.
+
+1. The command's `--target-platforms` option.
+2. The target's `default_target_platform` attribute.
+3. The first matching entry in `[parser] target_platform_detector_spec`.
+4. The root's `[parser] default_target_platform`.
+
+If none applies, the initial platform is `<unspecified>`. The separate
+`[build] execution_platforms` setting controls where build actions run.
+
+For the `regex` mapping above, inspect the configured label and build the
+same target by its canonical name. Use an explicit platform to compare a
+single invocation with the workspace default.
+
+```sh
+./buck2 cquery 'regex//:re2'
+./buck2 build buckmod.re2//:re2
+./buck2 cquery 'regex//:re2' --target-platforms prelude//platforms:default
+```
+
+`cquery` prints the resolved platform. With the starter's host compiler,
+`toolchains//config:default` resolves to `prelude//platforms:default`, so
+both queries show the same platform. With SDK profiles, the alias selects
+the first configured profile.
+
+---
+
 ## Workspace Dependency Injection (`bindable_alias` and `[label_bindings]`)
 
 Sometimes a library needs a dependency—such as `zlib`, `openssl`, or a memory allocator—that the consuming application wants to replace with a system wrapper or an existing workspace target without forking the library or altering `modules.lock`.
@@ -259,6 +305,8 @@ The root `.buckconfig` can define short command names for BXL scripts in `[bxl_a
 
 ```ini
 [bxl_aliases]
+  ide = prelude//cxx/ide.bxl:project
+  ide_check = prelude//cxx/ide.bxl:check
   explain = cxx_rules//explain.bxl:explain
   compdb = cpp_devtools//ide.bxl:compdb
   ci = cpp_devtools//check.bxl:ci
@@ -292,11 +340,12 @@ The fork bundles two BXL entry points in Prelude (`prelude//cxx/ide.bxl:project`
 ./buck2 bxl prelude//cxx/ide.bxl:check -m release -- --file "$PWD/app/main.cc" --targets root//app:app
 ```
 
-What `ide.bxl:project` provides to language servers (such as [`clice`](https://github.com/clice-io/clice)):
+The [native editor workflow](workspaces.md#native-editor-integration) uses the
+following fields from `ide.bxl:project`.
 
 * **Configured target graph (`roots` and `targets`):** Preserves multiple compile contexts per file, target configurations, and `deps` / `exported_deps` edges across `cxx_library`, `prebuilt_cxx_library`, `cxx_binary`, `cxx_test`, `cxx_module`, and `cxx_module_binary`.
 * **Exact module visibility (`modules`, `imports`, `exports`):** Maps every directly importable module name and re-exported module name to its configured producing target ID so the LSP can build its own `.pcm` files and flag illegal imports of private transitive modules.
-* **Tracked code generation inputs (`buildfiles` and `codegen_inputs`):** Lists loaded `BUCK` / `.bzl` files and source inputs to code-generation targets (such as IDL compilers) so editors know when to re-run `ide.bxl:project` and refresh generated headers.
+* **Refresh inputs (`buildfiles` and `codegen_inputs`):** Buck2 reports loaded build files and declared source inputs from the generators and their transitive target dependencies. For a dynamic generator, the list can include inputs from multiple candidate branches. An editor watching these paths can rerun `ide.bxl:project` after an IDL edit. The query materializes the updated generated headers by default.
 
 For traditional `clangd` setups, `buck2-cpp-starter` also includes `./buck2 bxl compdb -- --target root//app:app` from `cpp_devtools` (pass `--source-only true` to omit Buck2's BMI flags for editors that scan modules themselves).
 

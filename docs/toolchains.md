@@ -17,11 +17,63 @@ When another project imports your repository—either via `git(...)` or as a pub
 ### Rules for Writing Portable Library Build Files
 
 1. **Keep top-level `load()` statements self-contained:** Buck2 resolves all top-level `load(...)` statements in a `PACKAGE` or `BUCK` file *before* executing any function body. Guarding a call with `if get_cell_name() == get_root_cell_name():` inside a function **cannot** prevent a top-level `load("@cxx_rules//...", ...)` from failing in a consumer that does not have `cxx_rules`.
-   * In your root `PACKAGE`, load only local `.bzl` files and `@prelude//...`, and return early inside the macro when `get_cell_name() != get_root_cell_name()` (see [`buck/config.bzl` in `buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter/blob/main/buck/config.bzl)).
+   * In your root `PACKAGE`, load only local `.bzl` files and `@prelude//...`, and return early inside the macro when `get_cell_name() != get_root_cell_name()`. This also applies to local files that `PACKAGE` loads indirectly.
    * Keep root toolchain registrations in a dedicated `toolchains` cell (`buck/toolchains/TOOLCHAINS`) that downstream consumers never mount.
 2. **Avoid coupling to root-specific constraint labels:** If a library needs conditional sources or flags (for example, under a sanitizer), prefer standard Prelude platform constraints or give `select()` a sensible `"DEFAULT"` branch so consumers with custom toolchain configurations can build your targets cleanly.
 3. **Commit `MODULE.bzl` and `.buckconfig.d/modules.lock` together:** Run `./buck2 mod resolve` and `./buck2 mod check` whenever public `deps` or `platform` entries change.
 4. **Verify in a minimal consumer workspace:** A passing `./buck2 mod check` inside the library repository only validates the lockfile—it does not evaluate `PACKAGE` or `BUCK` files as an external cell. Always test `./buck2 targets <alias>//...` and link a small consumer target in a second workspace (even better, with a different compiler such as GCC vs. Clang) before tagging a release.
+
+### Test a shared module in its own workspace
+
+Put the test in a separate package and import the public module from the
+test executable. In `math/BUCK`, attach the test only when the library owns
+the workspace.
+
+```python
+cxx_module(
+    name = "math",
+    srcs = ["math.cppm", "square.cc"],
+    tests = ["//tests:math_test"] if get_cell_name() == get_root_cell_name() else [],
+    visibility = ["PUBLIC"],
+)
+```
+
+Guard the runner and test declarations inside a local macro as well.
+Consumers can then enumerate `calc//...` without creating test targets.
+
+```python
+# tests/defs.bzl
+def math_test():
+    if get_cell_name() != get_root_cell_name():
+        return
+    native.cxx_module_binary(
+        name = "math_test_runner",
+        srcs = ["math_test.cc"],
+        deps = ["//math:math"],
+    )
+    native.sh_test(name = "math_test", test = ":math_test_runner")
+```
+
+```python
+# tests/BUCK
+load(":defs.bzl", "math_test")
+
+math_test()
+```
+
+For the starter's `square` function, check the result through the public API.
+
+```cpp
+// tests/math_test.cc
+import math;
+
+int main() { return square(-4) != 16; }
+```
+
+Run `./buck2 test //math:math` in the producer. In a consumer
+with the alias `calc`, run `./buck2 targets calc//...` and
+`./buck2 build calc//math:math` to verify isolation and the
+[consumer's platform](workspaces.md#configure-direct-builds-of-dependencies).
 
 ---
 
@@ -42,8 +94,8 @@ In [`buck2-cpp-starter`](https://github.com/buckmod/buck2-cpp-starter), the root
 
 How `toolchains//:cxx` and `toolchains//:modules` obtain the compiler and C++ standard library runtime is controlled entirely by the root workspace—changing compiler paths, flags, or SDK digests updates the build graph while leaving `.buckconfig.d/modules.lock` untouched:
 
-* **Host-installed compiler (default):** Keep `SDK = {}` in `buck/sdk.bzl`. `buck/system.bzl` locates Clang or GCC under `/usr` by default, or under `llvm_prefix` / `gcc_prefix` configured in `.buckconfig.local`.
-* **Pinned `clangup` SDKs and custom runtimes:** Copy the optional [`examples/clangup` adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup) into `buck/` and load `compiler_inputs` from `:clangup.bzl` in `buck/rules.bzl`.
+* **Host-installed compiler (default):** Keep `SDK = {}` in `buck/sdk.bzl`. The compiler adapter locates Clang or GCC under `/usr` by default. Set `llvm_prefix` or `gcc_prefix` under `[cxx]` in `.buckconfig.local` to choose another installation.
+* **Pinned `clangup` SDKs and custom runtimes:** Install the [adapter for your starter revision](workspaces.md#build-for-linux-with-a-pinned-sdk). Keep `buck/sdk.bzl` limited to profile data because a consumer loads it through `PACKAGE`. Load toolchain rules from the compiler adapter instead.
   * Reads pinned compiler, sysroot, and `libc++` archive digests from `buck/pins.json` and target profiles from `buck/sdk.bzl`.
   * Supplies `CxxRuntimeInfo` providers to `clang_toolchain` for prebuilt static/shared `libc++`, on-demand source-built `libc++` (`-m build_runtime`), MSan-instrumented `libc++` (`-m msan`), and cross-compilation sysroots (see [Build for Linux with a pinned SDK](workspaces.md#build-for-linux-with-a-pinned-sdk)).
   * Projects with bespoke SDKs can construct their own `cxx_runtime(...)` (`CxxRuntimeInfo`) targets and pass `runtime`, `source_runtime`, or `msan_runtime` directly to `clang_toolchain`.

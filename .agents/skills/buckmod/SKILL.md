@@ -107,6 +107,14 @@ Use direct aliases in BUCK files. The root's direct mappings resolve the
 replacement. Compare `default` and `actual` in
 `mod inspect NAME --json`, then use `cquery` to evaluate configured selections.
 
+If a direct query or build of a dependency reports `<unspecified>`, check
+`[parser] default_target_platform` in the root `.buckconfig` (Buck2
+`2027-01-01.2` or later). Use `toolchains//config:default` in the C++ starter
+or `prelude//platforms:default` in a standalone port. An explicit
+`--target-platforms` option, the target's own platform and matching detector
+entries take precedence, in that order. Verify the resolved platform with
+`./buck2 cquery 'regex//:re2'` for a workspace with the `regex` alias.
+
 Use `./buck2 mod graph` and `./buck2 mod explain <module>` to follow requests, pins and
 visible aliases. A label accepted by the CLI may still be invisible in a
 BUCK file. Check that cell's direct `deps` keys and
